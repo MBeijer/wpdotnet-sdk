@@ -276,6 +276,8 @@ public static class RequestDelegateExtension
 			var plugins = new WpPluginContainer(options.PluginContainer);
 			if (options.EnableOptionPriming == true)
 				plugins.Add(new WpOptionPriming());
+			if (options.EnablePostPriming)
+				plugins.Add(new WpPostPriming());
 
 			// if (options.LegacyPluginAssemblies != null)
 			// {

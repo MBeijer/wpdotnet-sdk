@@ -64,6 +64,8 @@ def buildStepDocker() {
                     cp /src/artifacts/packages/PeachPied.WordPress*.nupkg artifacts/
                     dotnet test /src/tests/Build.Plugin.Tests -c Release --no-build \\
                         --logger "trx;LogFileName=unit_tests.xml" --results-directory "$PWD/Testing"
+                    dotnet test /src/tests/AspNetCore.Tests -c Release --no-build \\
+                        --logger "trx;LogFileName=aspnetcore_tests.xml" --results-directory "$PWD/Testing"
                 '''
             } finally {
                 archiveArtifacts artifacts: 'Testing/**.xml', fingerprint: true, allowEmptyArchive: true

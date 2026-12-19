@@ -1,5 +1,6 @@
 ﻿using System;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Peachpie.AspNetCore.Web;
 using PeachPied.WordPress.AspNetCore.Internal;
@@ -30,6 +31,10 @@ public static class ServiceCollectionExtensions
 			?? throw new InvalidOperationException("The WordPress bridge has not started in this request."));
 
 		services.AddScoped<IWpApp>(provider => provider.GetRequiredService<WpApp>());
+		services.AddKeyedScoped<IMemoryCache>(typeof(IWpApp), (_, _) =>
+			new MemoryCache(new MemoryCacheOptions { SizeLimit = 256 }));
+		services.Decorate<IWpApp>((inner, provider) =>
+			new CachedWpApp(inner, provider.GetRequiredKeyedService<IMemoryCache>(typeof(IWpApp))));
 
 		services.AddSingleton<IWpPluginLogger, Logger>();
 

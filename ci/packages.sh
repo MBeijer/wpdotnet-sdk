@@ -19,4 +19,5 @@ for id in PeachPied.WordPress PeachPied.WordPress.AspNetCore PeachPied.WordPress
 done
 if [[ ${BUILD_ONLY:-0} != 1 ]]; then
     dotnet test tests/Build.Plugin.Tests -c Release --no-build --logger trx --results-directory "$output/../tests"
+    dotnet test tests/AspNetCore.Tests -c Release --no-build --logger trx --results-directory "$output/../tests"
 fi

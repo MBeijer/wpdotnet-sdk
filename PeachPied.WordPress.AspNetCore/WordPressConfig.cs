@@ -132,6 +132,9 @@ public class WordPressConfig
 	/// <summary>Opt in to batching recurring option reads on single-site front-end GET requests.</summary>
 	public bool? EnableOptionPriming { get; set; }
 
+	/// <summary>Batch recurring anonymous post and metadata reads within each request.</summary>
+	public bool EnablePostPriming { get; set; } = true;
+
 	/// <summary>
 	/// Overrides <c>WP_DEBUG</c> constant.
 	/// </summary>

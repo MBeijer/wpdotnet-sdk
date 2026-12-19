@@ -191,6 +191,31 @@ request uses it. To open a fresh connection for each request, set
 `options.EnableDbConnectionPooling = false` in `AddWordPress`. This setting
 does not cache query results or pages.
 
+### Request caching and database reads
+
+`AddWordPress` decorates the scoped `IWpApp` with `CachedWpApp` from
+`PeachPied.WordPress.Standard`. Inject `IWpApp` into C# themes to reuse eligible
+theme URLs, options and attachment, term and comment metadata within a request.
+The dedicated `IMemoryCache` holds at most 256 entries and is disposed with
+the request. WordPress change hooks invalidate earlier reads. Rendering, loop
+state and reads with applicable filters still go through the bridge. Direct
+PHP calls and consumers of the concrete `WpApp` bypass the decorator.
+
+On single-site installations, `WordPress:EnablePostPriming` defaults to
+`true`. For anonymous front-end GET requests, the SDK observes post IDs
+used for metadata on two consecutive successful visits to the same host and
+path. On later visits WordPress loads recurring posts and metadata in batches
+into its own request-local cache. Requests with cookies, authorization,
+query strings or cache directives skip this optimization. Set the option to
+`false` to disable it.
+
+`WordPress:EnableOptionPriming` is opt-in. It batches recurring option names
+across successful front-end GET requests and prefers observations for the
+current path when available. The per-path histories expire after five minutes
+without a successful refresh. Each holds up to 128 paths, with at most 64
+post IDs or 512 option names per path per observation. These histories store
+lookup keys only. WordPress reads the values afresh on each request.
+
 ## Possible Use Cases
 
 - **Improve performance**: compiled code is fast and also optimized by the .NET 'JITter' for your actual system. Additionally, the .NET performance profiler may be used to resolve bottlenecks.
