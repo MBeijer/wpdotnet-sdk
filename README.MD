@@ -72,7 +72,7 @@ docker build --platform linux/amd64 -t wpdotnet-local .
 docker run --rm --platform linux/amd64 wpdotnet-local dotnet test tests/Build.Plugin.Tests -c Release --no-build
 ```
 
-## Navigate to PHP from C# in Rider
+## Navigate to PHP from C# and PHP in Rider
 
 Build the site once to generate the module manifest. C# projects that import
 the site's module references need them during design-time assembly resolution
@@ -91,16 +91,29 @@ target to the site's top-level `Directory.Build.targets`.
 ```
 
 For Rider 2026.3 on macOS, run `bash tools/PeachPied.WordPress.Rider/install.sh`
-and restart Rider. Set `RIDER_APP` and `RIDER_CONFIG` when using a different app
-or profile location. The extension targets Rider's .NET 10 backend. It reads
-the compiled type's PHP source path and searches the local checkout for the
-matching declaration. Go to Definition needs the corresponding PHP sources
-on disk. For calls from PHP, rebuild the site to generate the local function
-index in the content project's intermediate directory. Rider uses this index
-to open functions in installed modules and lists matches when a name has
-multiple declarations. The index stays out of the published site.
-To uninstall, remove the `PeachPied.WordPress.Rider` folder from
-the profile's `plugins` directory and restart Rider.
+with Python 3 and the .NET SDK on your PATH, then restart Rider. Set `RIDER_APP`
+and `RIDER_CONFIG` for a different app or profile location. The installer runs
+the navigation tests, installs the extension, and registers a local update
+repository under `peachpied-repository` in the profile. Rerun the script after
+pulling an extension update to refresh the local package.
+
+The C# navigation provider targets Rider's .NET 10 backend. It reads the
+compiled type's PHP source path and looks up the declaration in the checkout.
+
+For PHP navigation, restore the solution so the project dependency graph is
+available. Rider starts a background .NET parser when the project opens and
+refreshes the index after saved source or project changes. PHP navigation
+works independently of site compilation. Keep `dotnet` on Rider's PATH and
+the corresponding PHP sources on disk. Check Rider's log for
+`Indexed ... PHP sources` to confirm that indexing finished.
+
+Go to Declaration uses namespaces, imports, and project references to resolve
+classes, functions and methods. It follows base classes and traits. For a
+receiver whose type is only known at runtime, Rider may offer multiple
+matching method declarations from visible projects.
+
+To uninstall, remove the extension and its local repository in Rider's
+Plugins settings, then remove the profile's `peachpied-repository` directory.
 
 ## How to add WordPress into your ASP.NET Core app
 

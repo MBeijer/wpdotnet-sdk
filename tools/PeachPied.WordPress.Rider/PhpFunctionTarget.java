@@ -1,6 +1,7 @@
 package net.peachpied.rider;
 
 import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.impl.FakePsiElement;
 
@@ -17,6 +18,12 @@ final class PhpFunctionTarget extends FakePsiElement {
         this.offset = offset;
     }
 
+    @Override public boolean canNavigate() { return file.isValid(); }
+    @Override public boolean canNavigateToSource() { return canNavigate(); }
+    @Override public void navigate(boolean focus) {
+        new OpenFileDescriptor(file.getProject(), file.getVirtualFile(), offset).navigate(focus);
+    }
+    @Override public String getLocationString() { return file.getVirtualFile().getPresentableUrl(); }
     @Override public PsiFile getParent() { return file; }
     @Override public String getName() { return name; }
     @Override public int getTextOffset() { return offset; }

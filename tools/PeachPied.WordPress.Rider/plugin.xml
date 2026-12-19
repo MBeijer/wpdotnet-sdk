@@ -1,12 +1,14 @@
 <idea-plugin require-restart="true">
   <id>net.peachpied.rider.php-navigation</id>
   <name>PeachPied PHP Navigation</name>
-  <version>1.1.0</version>
+  <version>1.2.0</version>
   <vendor>PeachPied</vendor>
   <idea-version since-build="263" until-build="263.*"/>
   <depends>com.intellij.modules.rider</depends>
   <extensions defaultExtensionNs="com.intellij">
-    <gotoDeclarationHandler implementation="net.peachpied.rider.PhpFunctionNavigation"/>
+    <projectService serviceImplementation="net.peachpied.rider.PhpIndexService"/>
+    <postStartupActivity implementation="net.peachpied.rider.PhpIndexStartup"/>
+    <gotoDeclarationHandler order="first" implementation="net.peachpied.rider.PhpFunctionNavigation"/>
   </extensions>
-  <description>Navigate from C# references and PHP function calls to local PHP declarations compiled by PeachPie.</description>
+  <description>Navigate from C# references and PHP function and method calls to local PHP declarations compiled by PeachPie.</description>
 </idea-plugin>

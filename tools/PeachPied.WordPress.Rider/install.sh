@@ -16,9 +16,7 @@ mkdir -p obj/plugin/META-INF
 cp plugin.xml obj/plugin/META-INF/
 jdk="$app/Contents/jbr/Contents/Home/bin"
 "$jdk/javac" -proc:none -classpath "$app/Contents/lib/*" -d obj/plugin ./*.java
+"$jdk/javac" -proc:none -classpath obj/plugin -d obj/test tests/*.java
+"$jdk/java" -classpath obj/plugin:obj/test net.peachpied.rider.PhpFunctionIndexTest
 (cd obj/plugin && zip -qr - META-INF/plugin.xml net > "$out/$name.jar")
-dest="$profile/plugins/$name"
-mkdir -p "$dest/lib" "$dest/dotnet"
-cp "$out/$name.jar" "$dest/lib/"
-cp "$out/$name.dll" "$out/$name.pdb" "$out/Devsense.PHP.Parser.dll" "$dest/dotnet/"
-echo "Installed in $dest. Restart Rider to load the navigation provider."
+python3 install.py "$profile" "$out" "$name"
