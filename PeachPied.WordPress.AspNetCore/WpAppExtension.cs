@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using Pchp.Core;
 using Peachpie.AspNetCore.Mvc;
 using PeachPied.WordPress.Standard;
+using PeachPied.WordPress.AspNetCore.Internal;
 
 namespace PeachPied.WordPress.AspNetCore;
 
@@ -17,6 +18,22 @@ public static class WpAppExtension
 	/// <param name="app">WordPress request instance.</param>
 	extension(WpApp app)
 	{
+		/// <summary>Share raw reads with the current request's built-in, single-site object cache.</summary>
+		public bool UseSharedObjectCache(IWpAppCache cache)
+		{
+			ArgumentNullException.ThrowIfNull(cache);
+			var context = app.Context;
+			var globals = context.Globals;
+			if (globals["_wp_using_ext_object_cache"].ToBoolean() ||
+			    globals["wp_object_cache"].AsObject() is not WP_Object_Cache original ||
+			    original.GetType() != typeof(WP_Object_Cache) ||
+			    context.GetDeclaredFunction("is_multisite") is not { } multisite || multisite.Invoke(context, null).ToBoolean())
+				return false;
+
+			globals.SetItemValue((IntStringKey)"wp_object_cache", PhpValue.FromClass(new WpObjectCache(context, original, cache)));
+			return true;
+		}
+
 		/// <summary>
 		/// Register shortcode that renders shared partial view (<c>.cshtml</c> file).
 		/// <br/>

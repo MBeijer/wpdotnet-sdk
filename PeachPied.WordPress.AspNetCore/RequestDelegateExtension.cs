@@ -231,6 +231,8 @@ public static class RequestDelegateExtension
 			}
 
 			// The loader is shared, but post query services must come from the current HTTP scope.
+			if (options.EnableSharedObjectCache)
+				options.PluginContainer.Add(new WpAppCachePlugin());
 			options.PluginContainer.Add(new WpPostQueryHooks(options));
 
 			bool MatchesSite(HttpContext context) => string.IsNullOrEmpty(sitepath) || context.Request.Path.Value.StartsWith(sitepath);

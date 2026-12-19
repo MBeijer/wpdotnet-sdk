@@ -33,8 +33,10 @@ public static class ServiceCollectionExtensions
 		services.AddScoped<IWpApp>(provider => provider.GetRequiredService<WpApp>());
 		services.AddKeyedScoped<IMemoryCache>(typeof(IWpApp), (_, _) =>
 			new MemoryCache(new MemoryCacheOptions { SizeLimit = 256 }));
+		services.AddScoped<IWpAppCache>(provider => new WpAppCache(provider.GetRequiredService<WpApp>(),
+			provider.GetRequiredKeyedService<IMemoryCache>(typeof(IWpApp))));
 		services.Decorate<IWpApp>((inner, provider) =>
-			new CachedWpApp(inner, provider.GetRequiredKeyedService<IMemoryCache>(typeof(IWpApp))));
+			new CachedWpApp(inner, provider.GetRequiredService<IWpAppCache>()));
 
 		services.AddSingleton<IWpPluginLogger, Logger>();
 

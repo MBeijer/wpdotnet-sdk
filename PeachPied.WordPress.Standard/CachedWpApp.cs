@@ -8,27 +8,17 @@ namespace PeachPied.WordPress.Standard;
 public sealed class CachedWpApp : IWpApp
 {
 	private readonly IWpApp _inner;
-	private readonly IMemoryCache _cache;
-	private object _generation = new();
+	private readonly IWpAppCache _cache;
 
-	/// <summary>Wrap the current WordPress bridge with a dedicated request-scoped cache.</summary>
-	public CachedWpApp(IWpApp inner, IMemoryCache cache)
+	/// <summary>Wrap the current WordPress bridge with the shared request cache.</summary>
+	public CachedWpApp(IWpApp inner, IWpAppCache cache)
 	{
 		_inner = inner ?? throw new ArgumentNullException(nameof(inner));
 		_cache = cache ?? throw new ArgumentNullException(nameof(cache));
-
-		// Invalidate before any later action can render with an earlier value.
-		Action invalidate = () => _generation = new object();
-		foreach (var hook in new[]
-		{
-			"added_option", "updated_option", "deleted_option", "switch_blog", "switch_theme",
-			"change_locale", "set_current_user", "clean_post_cache", "clean_term_cache", "clean_comment_cache",
-			"added_post_meta", "updated_post_meta", "deleted_post_meta",
-			"added_term_meta", "updated_term_meta", "deleted_term_meta",
-			"added_comment_meta", "updated_comment_meta", "deleted_comment_meta"
-		})
-			inner.AddFilter(hook, invalidate, int.MinValue, 0);
 	}
+
+	/// <summary>For standalone bridge users supplying a dedicated request memory cache.</summary>
+	public CachedWpApp(IWpApp inner, IMemoryCache cache) : this(inner, new WpAppCache(inner, cache)) { }
 
 	/// <inheritdoc/>
 	public Context Context => _inner.Context;
@@ -42,58 +32,42 @@ public sealed class CachedWpApp : IWpApp
 		return false;
 	}
 
-	private PhpValue Read(object key, Func<PhpValue> load)
-	{
-		var entry = (Generation: _generation, key);
-
-		if (_cache.TryGetValue(entry, out PhpValue cached))
-			return cached.DeepCopy();
-
-		var result = load();
-
-		if (entry.Generation == _generation && result.TypeCode is PhpTypeCode.PhpArray or PhpTypeCode.String
-		    or PhpTypeCode.Long or PhpTypeCode.Double or PhpTypeCode.Boolean)
-			_cache.Set(entry, result.DeepCopy(), new MemoryCacheEntryOptions().SetSize(1));
-
-		return result;
-	}
-
 	/// <inheritdoc/>
 	public PhpValue GetTemplateDirectoryUri() =>
 		Filtered("template_directory_uri", "theme_root_uri", "template", "option_template", "pre_option_template")
 			? _inner.GetTemplateDirectoryUri()
-			: Read(nameof(GetTemplateDirectoryUri), _inner.GetTemplateDirectoryUri);
+			: _cache.Read(nameof(GetTemplateDirectoryUri), _inner.GetTemplateDirectoryUri);
 
 	/// <inheritdoc/>
 	public PhpValue GetStylesheetUri() =>
 		Filtered("stylesheet_uri", "stylesheet_directory_uri", "theme_root_uri", "stylesheet", "option_stylesheet", "pre_option_stylesheet")
 			? _inner.GetStylesheetUri()
-			: Read(nameof(GetStylesheetUri), _inner.GetStylesheetUri);
+			: _cache.Read(nameof(GetStylesheetUri), _inner.GetStylesheetUri);
 
 	/// <inheritdoc/>
 	public PhpValue GetOption(string option) =>
 		string.IsNullOrWhiteSpace(option) || option.Length > 191 || option != option.Trim() ||
 		Filtered("pre_option", "pre_option_" + option, "option_" + option, "default_option_" + option, "alloptions", "pre_wp_load_alloptions")
 			? _inner.GetOption(option)
-			: Read((nameof(GetOption), option), () => _inner.GetOption(option));
+			: _cache.Read((nameof(GetOption), option), () => _inner.GetOption(option));
 
 	/// <inheritdoc/>
 	public PhpValue GetAttachmentMetadata(PhpValue attachmentId) =>
 		!ExplicitId(attachmentId) || Filtered("get_post_metadata", "default_post_metadata", "wp_get_attachment_metadata")
 			? _inner.GetAttachmentMetadata(attachmentId)
-			: Read((nameof(GetAttachmentMetadata), attachmentId.ToLong()), () => _inner.GetAttachmentMetadata(attachmentId));
+			: _cache.Read((nameof(GetAttachmentMetadata), attachmentId.ToLong()), () => _inner.GetAttachmentMetadata(attachmentId));
 
 	/// <inheritdoc/>
 	public PhpValue GetTermMeta(PhpValue termId, PhpValue key, PhpValue single) =>
 		!CanReadMeta(termId, key, single) || Filtered("get_term_metadata", "default_term_metadata")
 			? _inner.GetTermMeta(termId, key, single)
-			: Read((nameof(GetTermMeta), termId.ToLong(), key.String, single.ToBoolean()), () => _inner.GetTermMeta(termId, key, single));
+			: _cache.Read((nameof(GetTermMeta), termId.ToLong(), key.String, single.ToBoolean()), () => _inner.GetTermMeta(termId, key, single));
 
 	/// <inheritdoc/>
 	public PhpValue GetCommentMeta(PhpValue commentId, PhpValue key, PhpValue single) =>
 		!CanReadMeta(commentId, key, single) || Filtered("get_comment_metadata", "default_comment_metadata")
 			? _inner.GetCommentMeta(commentId, key, single)
-			: Read((nameof(GetCommentMeta), commentId.ToLong(), key.String, single.ToBoolean()), () => _inner.GetCommentMeta(commentId, key, single));
+			: _cache.Read((nameof(GetCommentMeta), commentId.ToLong(), key.String, single.ToBoolean()), () => _inner.GetCommentMeta(commentId, key, single));
 
 	private static bool ExplicitId(PhpValue id) => id.TypeCode == PhpTypeCode.Long && id.ToLong() > 0;
 

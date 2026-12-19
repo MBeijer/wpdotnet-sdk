@@ -196,10 +196,23 @@ does not cache query results or pages.
 `AddWordPress` decorates the scoped `IWpApp` with `CachedWpApp` from
 `PeachPied.WordPress.Standard`. Inject `IWpApp` into C# themes to reuse eligible
 theme URLs, options and attachment, term and comment metadata within a request.
-The dedicated `IMemoryCache` holds at most 256 entries and is disposed with
-the request. WordPress change hooks invalidate earlier reads. Rendering, loop
-state and reads with applicable filters still go through the bridge. Direct
-PHP calls and consumers of the concrete `WpApp` bypass the decorator.
+The decorator and WordPress share one scoped `IWpAppCache`, backed by a
+dedicated `IMemoryCache` with a 256-entry limit. Its contents expire when the
+request ends.
+
+By default, the SDK wraps the built-in WordPress object cache when the bridge
+starts on a single-site installation. Reads through `wp_cache_get` and
+`wp_cache_get_multiple` can reuse raw values from either PHP or C#. This includes
+options, metadata and query data. WordPress still runs its filters, validates
+query salts and handles misses. A read can still reach the database when
+WordPress has no entry. The SDK leaves object cloning to WordPress, copies
+arrays on read and invalidates entries on writes, forced reads and flushes.
+External object caches and multisite installations keep their own cache.
+
+Set `WordPress:EnableSharedObjectCache` to `false` to disable the object cache
+wrapper. The scoped C# decorator and the separate query and priming settings
+remain available. Calls that issue SQL directly through `wpdb` bypass the
+object cache.
 
 On single-site installations, `WordPress:EnablePostPriming` defaults to
 `true`. For anonymous front-end GET requests, the SDK observes post IDs
