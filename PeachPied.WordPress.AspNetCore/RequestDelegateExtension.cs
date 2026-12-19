@@ -10,6 +10,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Pchp.Core;
 using Peachpie.AspNetCore.Web;
+using Peachpie.Library.MySql;
 using PeachPied.WordPress.AspNetCore;
 using PeachPied.WordPress.AspNetCore.Internal;
 using PeachPied.WordPress.Standard;
@@ -307,6 +308,8 @@ public static class RequestDelegateExtension
 			WpStandard.DB_NAME     = options.DbName;
 			WpStandard.DB_PASSWORD = options.DbPassword;
 			WpStandard.DB_USER     = options.DbUser;
+			WpStandard.MYSQL_CLIENT_FLAGS = (int)(MySql.ConnectFlags.SSL |
+				(options.EnableDbConnectionPooling ? MySql.ConnectFlags.Pooling : MySql.ConnectFlags.None));
 
 			//
 			WpStandard.WP_DEBUG = options.Debug || (app.ApplicationServices.TryGetService<IWebHostEnvironment>(out var env) && env.IsDevelopment());

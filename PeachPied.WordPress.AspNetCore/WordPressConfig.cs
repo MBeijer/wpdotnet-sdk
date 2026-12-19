@@ -25,6 +25,9 @@ public class WordPressConfig
 	/// <summary>MySQL host.</summary>
 	public string DbHost { get; set; } = "localhost";
 
+	/// <summary>Reuse MySQL connections across requests, resetting the session on checkout.</summary>
+	public bool EnableDbConnectionPooling { get; set; } = true;
+
 	//
 
 	/// <summary>WordPress Database Table prefix.</summary>

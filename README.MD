@@ -184,6 +184,13 @@ public class Startup
 
 The options object is already initialized with default values and with `appsettings.json` configuration.
 
+WordPress reuses MySQL connections by default. Each request releases its
+connection when it finishes. MySqlConnector resets the session before the next
+request uses it. To open a fresh connection for each request, set
+`WordPress:EnableDbConnectionPooling` to `false` in configuration or set
+`options.EnableDbConnectionPooling = false` in `AddWordPress`. This setting
+does not cache query results or pages.
+
 ## Possible Use Cases
 
 - **Improve performance**: compiled code is fast and also optimized by the .NET 'JITter' for your actual system. Additionally, the .NET performance profiler may be used to resolve bottlenecks.

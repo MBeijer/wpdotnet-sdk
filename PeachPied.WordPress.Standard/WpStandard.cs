@@ -77,7 +77,7 @@ public static class WpStandard
 	/// <summary>
 	/// MySql connection flags.
 	/// </summary>
-	public const int MYSQL_CLIENT_FLAGS = 2048; // MYSQL_CLIENT_SSL
+	public static int MYSQL_CLIENT_FLAGS { get; set; } = 2048; // MYSQL_CLIENT_SSL
 
 	/// <summary>
 	/// WordPress root path including the trailing slash. Always "/" at the end.
