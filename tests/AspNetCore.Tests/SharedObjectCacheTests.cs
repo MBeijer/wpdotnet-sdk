@@ -91,6 +91,25 @@ public sealed class SharedObjectCacheTests : IDisposable
 	}
 
 	[Fact]
+	public void PhpCallersCanOmitOptionalCacheArguments()
+	{
+		Assert.True(_bridge.UseSharedObjectCache(_cache));
+		var native = _context.Globals["wp_object_cache"];
+		PhpValue Invoke(string method, params PhpValue[] args) =>
+			PhpCallback.Create(native, (PhpValue)method).Invoke(_context, args);
+
+		Assert.True(Invoke("add", "count", 4).ToBoolean());
+		Assert.Equal(5, Invoke("incr", "count").ToLong());
+		Assert.Equal(4, Invoke("decr", "count").ToLong());
+		Assert.True(Invoke("replace", "count", 9).ToBoolean());
+		Assert.Equal(9, Invoke("get", "count").ToLong());
+		Assert.True(_context.Call("wp_cache_delete", "count").ToBoolean());
+		Assert.True(Invoke("get", "count").IsFalse);
+		Assert.True(Invoke("set", "count", 7).ToBoolean());
+		Assert.True(Invoke("delete", "count").ToBoolean());
+	}
+
+	[Fact]
 	public void CachedFalseIsDistinctFromAMiss()
 	{
 		Assert.True(_bridge.UseSharedObjectCache(_cache));

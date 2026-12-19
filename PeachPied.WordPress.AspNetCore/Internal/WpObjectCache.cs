@@ -7,6 +7,12 @@ namespace PeachPied.WordPress.AspNetCore.Internal;
 // data, cache misses, object cloning, query salts, filters and write semantics.
 internal sealed class WpObjectCache : WP_Object_Cache
 {
+	// PHP dispatch inspects the override's parameter metadata for omitted arguments.
+	private static readonly PhpValue DefaultGroup = "default";
+	private static readonly PhpValue DefaultExpiry = 0;
+	private static readonly PhpValue DefaultOffset = 1;
+	private static readonly PhpValue Disabled = false;
+
 	private readonly WP_Object_Cache _inner;
 	private readonly IWpAppCache _cache;
 
@@ -21,7 +27,8 @@ internal sealed class WpObjectCache : WP_Object_Cache
 	private static IntStringKey Group(PhpValue group) =>
 		group.ToBoolean() ? group.ToIntStringKey() : new IntStringKey("default");
 
-	public override PhpValue get(PhpValue key, PhpValue group, PhpValue force, PhpAlias found)
+	public override PhpValue get(PhpValue key, [DefaultValue(nameof(DefaultGroup))] PhpValue group,
+		[DefaultValue(nameof(Disabled))] PhpValue force, PhpAlias found = null)
 	{
 		key = key.GetValue();
 		group = group.GetValue();
@@ -54,17 +61,23 @@ internal sealed class WpObjectCache : WP_Object_Cache
 	}
 
 	// Core's bulk methods dispatch each operation through these virtual methods.
-	public override PhpValue add(PhpValue key, PhpValue data, PhpValue group, PhpValue expire) =>
+	public override PhpValue add(PhpValue key, PhpValue data,
+		[DefaultValue(nameof(DefaultGroup))] PhpValue group, [DefaultValue(nameof(DefaultExpiry))] PhpValue expire) =>
 		Changed(key, group, _inner.add(key, data, group, expire));
-	public override PhpValue set(PhpValue key, PhpValue data, PhpValue group, PhpValue expire) =>
+	public override PhpValue set(PhpValue key, PhpValue data,
+		[DefaultValue(nameof(DefaultGroup))] PhpValue group, [DefaultValue(nameof(DefaultExpiry))] PhpValue expire) =>
 		Changed(key, group, _inner.set(key, data, group, expire));
-	public override PhpValue replace(PhpValue key, PhpValue data, PhpValue group, PhpValue expire) =>
+	public override PhpValue replace(PhpValue key, PhpValue data,
+		[DefaultValue(nameof(DefaultGroup))] PhpValue group, [DefaultValue(nameof(DefaultExpiry))] PhpValue expire) =>
 		Changed(key, group, _inner.replace(key, data, group, expire));
-	public override PhpValue delete(PhpValue key, PhpValue group, PhpValue deprecated) =>
+	public override PhpValue delete(PhpValue key, [DefaultValue(nameof(DefaultGroup))] PhpValue group,
+		[DefaultValue(nameof(Disabled))] PhpValue deprecated) =>
 		Changed(key, group, _inner.delete(key, group, deprecated));
-	public override PhpValue incr(PhpValue key, PhpValue offset, PhpValue group) =>
+	public override PhpValue incr(PhpValue key, [DefaultValue(nameof(DefaultOffset))] PhpValue offset,
+		[DefaultValue(nameof(DefaultGroup))] PhpValue group) =>
 		Changed(key, group, _inner.incr(key, offset, group));
-	public override PhpValue decr(PhpValue key, PhpValue offset, PhpValue group) =>
+	public override PhpValue decr(PhpValue key, [DefaultValue(nameof(DefaultOffset))] PhpValue offset,
+		[DefaultValue(nameof(DefaultGroup))] PhpValue group) =>
 		Changed(key, group, _inner.decr(key, offset, group));
 
 	private PhpValue ResetReads(PhpValue result)
