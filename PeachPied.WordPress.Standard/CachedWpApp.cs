@@ -27,8 +27,10 @@ public sealed class CachedWpApp : IWpApp
 	{
 		if (Context.Globals["wp_filter"].AsArray() is not { } filters || filters.ContainsKey("all"))
 			return true;
+
 		foreach (var hook in hooks)
 			if (filters.ContainsKey(hook)) return true;
+
 		return false;
 	}
 

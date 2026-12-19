@@ -18,11 +18,12 @@
     <CustomAdditionalCompileInputs Include="$(_PhpBuildTools)/Peachpie.CodeAnalysis.dll;$(_PhpBuildTools)/Peachpie.NET.Sdk.dll" />
   </ItemGroup>
 
-  <!-- Peachpie.App pulls in GD and ImageSharp. Reference its other modules
+  <!-- Peachpie.App pulls in the optional GD module. Reference its other modules
        directly so the server can run without the optional graphics stack. -->
   <ItemGroup>
     <PackageReference Remove="Peachpie.App" />
-    <PackageReference Remove="SixLabors.ImageSharp.Drawing" Condition="'$(EnableWordPressGraphics)' != 'true'" />
+    <!-- The GD project supplies its own image backend in graphics-enabled builds. -->
+    <PackageReference Remove="SixLabors.ImageSharp.Drawing" />
     <ProjectReference Include="$(PeachpieSource)/Peachpie.Runtime/Peachpie.Runtime.csproj" />
     <ProjectReference Include="$(PeachpieSource)/Peachpie.Library/Peachpie.Library.csproj" />
     <ProjectReference Include="$(PeachpieSource)/PDO/Peachpie.Library.PDO/Peachpie.Library.PDO.csproj" />

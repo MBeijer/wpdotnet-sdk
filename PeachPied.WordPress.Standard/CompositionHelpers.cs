@@ -29,7 +29,7 @@ public static class CompositionHelpers
 		// import providers from composition host:
 		var providers = host != null
 			? GetProviders(host)
-			: Enumerable.Empty<IWpPluginProvider>();
+			: [];
 
 		// hardcode our internal plugin:
 		providers = new[] { new PluginsProvider() }.Concat(providers);
@@ -93,13 +93,9 @@ public static class CompositionHelpers
 
 	private static string GetPublicKeyTokenString(this AssemblyName assname)
 	{
-		var token = assname.GetPublicKeyToken();
-		if (token != null)
-		{
-			return string.Join(null, token.Select(b => b.ToString("x2")));   // readable public key token, lowercased
-		}
+		if (assname.GetPublicKeyToken() is not { } token) return null;
 
-		return null;
+		return string.Join(null, token.Select(b => b.ToString("x2")));   // readable public key token, lowercased
 	}
 
 	/// <summary>
@@ -108,20 +104,13 @@ public static class CompositionHelpers
 	/// </summary>
 	private static bool IsAllowedAssembly(AssemblyName assname)
 	{
-		var tokenstr = assname.GetPublicKeyTokenString();
-		if (tokenstr != null)
-		{
-			if (tokenstr == "5b4bee2bf1f98593" || // Peachpie
-			    tokenstr == "a7d26565bac4d604" || // Google.Protobuf
-			    tokenstr == "840d8b321fee7061" || // Devsense
-			    tokenstr == "adb9793829ddae60" || // Microsoft
-			    tokenstr == "b03f5f7f11d50a3a" || // System
-			    tokenstr == "b77a5c561934e089")   // .NET
-			{
-				return false;
-			}
-		}
+		if (assname.GetPublicKeyTokenString() is not { } tokenstr) return true;
 
-		return true;
+		return tokenstr != "5b4bee2bf1f98593" && // Peachpie
+		       tokenstr != "a7d26565bac4d604" && // Google.Protobuf
+		       tokenstr != "840d8b321fee7061" && // Devsense
+		       tokenstr != "adb9793829ddae60" && // Microsoft
+		       tokenstr != "b03f5f7f11d50a3a" && // System
+		       tokenstr != "b77a5c561934e089"; // .NET
 	}
 }
