@@ -187,6 +187,20 @@ if (failed.Count != 0)
     Console.Error.WriteLine($"error WPC003: Compilation failed for {string.Join(", ", failed)}");
     return 1;
 }
+// Rider can navigate global function calls in PHP without re-parsing the
+// installed plugins. Keep this index in obj, outside the deployment manifest.
+if (args.Contains("--site"))
+{
+    var functions = from tree in packages.Values.SelectMany(trees => trees).Distinct()
+                    from function in tree.Functions
+                    let ns = function.ContainingNamespace
+                    let name = ns != null && ns.QualifiedName.HasValue
+                        ? new QualifiedName(function.Name, ns.QualifiedName.QualifiedName.Namespaces)
+                        : new QualifiedName(function.Name)
+                    let position = tree.GetText().Lines.GetLinePosition(function.Name.Span.Start)
+                    select $"{name}\t{position.Line}\t{position.Character}\t{Path.GetRelativePath(root, tree.FilePath)}";
+    File.WriteAllLines(Path.Combine(work, "php-functions.tsv"), functions);
+}
 File.WriteAllLines(manifest, modules);
 return 0;
 

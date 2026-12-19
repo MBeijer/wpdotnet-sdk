@@ -14,7 +14,9 @@ dotnet build "$name.csproj" -c Release "-p:RiderBackend=$backend"
 out="$PWD/bin/Release/net10.0"
 mkdir -p obj/plugin/META-INF
 cp plugin.xml obj/plugin/META-INF/
-(cd obj/plugin && zip -q "$out/$name.jar" META-INF/plugin.xml)
+jdk="$app/Contents/jbr/Contents/Home/bin"
+"$jdk/javac" -proc:none -classpath "$app/Contents/lib/*" -d obj/plugin ./*.java
+(cd obj/plugin && zip -qr - META-INF/plugin.xml net > "$out/$name.jar")
 dest="$profile/plugins/$name"
 mkdir -p "$dest/lib" "$dest/dotnet"
 cp "$out/$name.jar" "$dest/lib/"

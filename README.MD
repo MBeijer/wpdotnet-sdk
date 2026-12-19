@@ -95,7 +95,11 @@ and restart Rider. Set `RIDER_APP` and `RIDER_CONFIG` when using a different app
 or profile location. The extension targets Rider's .NET 10 backend. It reads
 the compiled type's PHP source path and searches the local checkout for the
 matching declaration. Go to Definition needs the corresponding PHP sources
-on disk. To uninstall, remove the `PeachPied.WordPress.Rider` folder from
+on disk. For calls from PHP, rebuild the site to generate the local function
+index in the content project's intermediate directory. Rider uses this index
+to open functions in installed modules and lists matches when a name has
+multiple declarations. The index stays out of the published site.
+To uninstall, remove the `PeachPied.WordPress.Rider` folder from
 the profile's `plugins` directory and restart Rider.
 
 ## How to add WordPress into your ASP.NET Core app
