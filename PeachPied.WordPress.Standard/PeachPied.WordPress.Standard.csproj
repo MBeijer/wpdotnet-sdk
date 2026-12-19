@@ -8,7 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../peachpie/src/Peachpie.Runtime/Peachpie.Runtime.csproj" />
+    <ProjectReference Include="$(PeachpieSource)/Peachpie.Runtime/Peachpie.Runtime.csproj" Condition="'$(UsePeachpieSource)' == 'true'" />
+    <PackageReference Include="Peachpie.Runtime" Version="[$(PeachpiePackageVersion)]" Condition="'$(UsePeachpieSource)' != 'true'" />
     <PackageReference Include="System.Composition" Version="11.0.1" />
   </ItemGroup>
 

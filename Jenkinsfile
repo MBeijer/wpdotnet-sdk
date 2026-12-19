@@ -36,14 +36,7 @@ def buildStepDocker() {
     deleteDir()
     checkout scm
     sh 'test "$(git rev-parse HEAD)" = "$GIT_COMMIT"'
-    sh 'git submodule update --init --checkout peachpie && git -C peachpie fetch --tags origin'
-    def compiler = sh(script: 'bash peachpie/ci/version.sh release', returnStdout: true).trim()
-    if (!compiler) {
-        if (env.TAG_NAME || (!env.CHANGE_ID && (env.BRANCH_NAME in ['dev', 'main']))) {
-            error('Publish the pinned PeachPie commit before releasing the SDK')
-        }
-        compiler = sh(script: 'bash peachpie/ci/version.sh', returnStdout: true).trim()
-    }
+    def compiler = readJSON(file: 'global.json')['msbuild-sdks']['Peachpie.NET.Sdk']
     echo "Pinned PeachPie package version: ${compiler}"
     def tag = env.BRANCH_NAME == 'main' ? 'latest' : env.BRANCH_NAME.replaceAll(/[^a-zA-Z0-9_.-]/, '-')
     def EXTRA_VER = env.TAG_NAME ?: tag
@@ -52,7 +45,7 @@ def buildStepDocker() {
 
     stage("Building NuGet Package") {
         customImage = docker.build("eevul/wpdotnet-sdk:${EXTRA_VER}",
-            "--platform linux/amd64 --build-arg BUILD_CONFIGURATION=Release --build-arg VER=${VER} --build-arg PEACHPIE_VERSION=${compiler} --load --pull -f Dockerfile .")
+            "--platform linux/amd64 --build-arg BUILD_CONFIGURATION=Release --build-arg VER=${VER} --load --pull -f Dockerfile .")
     }
 
     stage("Run tests...") {

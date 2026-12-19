@@ -1,19 +1,17 @@
 <Project>
 
-  <!-- $(PeachpieVersion) property from the current Peachpie.NET.Sdk -->
-  <Import Project="Version.props" Sdk="Peachpie.NET.Sdk" Condition=" '$(PeachpieVersion)'=='' " />
+  <Import Project="Peachpie.props" />
 
-  <!-- Load the fork's compiler targets after the packaged SDK props. -->
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.msbuildproj' and Exists('$(MSBuildProjectDirectory)/wp-includes/version.php')">
     <_CompileWordPressCore>true</_CompileWordPressCore>
-    <CustomBeforeSdkTargets>$(MSBuildThisFileDirectory)peachpie/src/Peachpie.NET.Sdk/build/Peachpie.NET.Sdk.props</CustomBeforeSdkTargets>
+    <CustomBeforeSdkTargets Condition="'$(UsePeachpieSource)' == 'true'">$(PeachpieSource)/Peachpie.NET.Sdk/build/Peachpie.NET.Sdk.props</CustomBeforeSdkTargets>
   </PropertyGroup>
 
   <PropertyGroup>
 
     <LangVersion>latest</LangVersion>
 
-    <!-- Version SDK packages separately from the pinned PeachPie project references. -->
+    <!-- Version SDK packages separately from the PeachPie compiler and runtime. -->
     <Version Condition="'$(WpPackageVersion)' != ''">$(WpPackageVersion)</Version>
     <VersionFileContent>$([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)wordpress/wp-includes/version.php) )</VersionFileContent>
     <VersionPrefix Condition=" '$(VersionPrefix)'=='' ">$([System.Text.RegularExpressions.Regex]::Match($(VersionFileContent), "\$wp_version\s*=\s*'([0-9\.]+)';").Groups.get_Item(1) )</VersionPrefix>

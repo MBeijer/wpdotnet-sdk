@@ -6,14 +6,13 @@ pool:
 
 steps:
 - checkout: self
-  submodules: true
 - task: UseDotNet@2
   inputs:
     packageType: 'sdk'
     version: '11.0.x'
 - script: composer install --no-autoloader --ignore-platform-req=php --no-interaction --prefer-dist
   displayName: 'Install WordPress and Bedrock'
-- bash: bash ci/packages.sh "$(bash ci/version.sh)" "$(bash peachpie/ci/version.sh)"
+- bash: bash ci/packages.sh "$(bash ci/version.sh)"
   displayName: 'Build, test and pack the SDK'
 - task: PublishBuildArtifacts@1
   inputs:

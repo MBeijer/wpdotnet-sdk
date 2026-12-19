@@ -25,8 +25,10 @@
     <PackageReference Include="Microsoft.Extensions.DependencyModel" Version="11.0.1" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="NuGet.Protocol.Core.v3" Version="4.2.0" />
-    <ProjectReference Include="../peachpie/src/Peachpie.AspNetCore.Web/Peachpie.AspNetCore.Web.csproj" />
-	<ProjectReference Include="../peachpie/src/Peachpie.AspNetCore.Mvc/Peachpie.AspNetCore.Mvc.csproj" />
+    <ProjectReference Include="$(PeachpieSource)/Peachpie.AspNetCore.Web/Peachpie.AspNetCore.Web.csproj" Condition="'$(UsePeachpieSource)' == 'true'" />
+    <PackageReference Include="Peachpie.AspNetCore.Web" Version="[$(PeachpiePackageVersion)]" Condition="'$(UsePeachpieSource)' != 'true'" />
+    <ProjectReference Include="$(PeachpieSource)/Peachpie.AspNetCore.Mvc/Peachpie.AspNetCore.Mvc.csproj" Condition="'$(UsePeachpieSource)' == 'true'" />
+    <PackageReference Include="Peachpie.AspNetCore.Mvc" Version="[$(PeachpiePackageVersion)]" Condition="'$(UsePeachpieSource)' != 'true'" />
     <PackageReference Include="Peachpie.Compiler.Diagnostics" Version="1.0.10" />
   </ItemGroup>
 

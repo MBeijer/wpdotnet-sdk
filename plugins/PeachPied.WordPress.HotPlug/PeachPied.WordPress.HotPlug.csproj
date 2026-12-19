@@ -5,7 +5,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\peachpie\src\Peachpie.CodeAnalysis\Peachpie.CodeAnalysis.csproj" />
+    <ProjectReference Include="$(PeachpieSource)/Peachpie.CodeAnalysis/Peachpie.CodeAnalysis.csproj" Condition="'$(UsePeachpieSource)' == 'true'" />
+    <PackageReference Include="Peachpie.CodeAnalysis" Version="[$(PeachpiePackageVersion)]" Condition="'$(UsePeachpieSource)' != 'true'" />
     <ProjectReference Include="..\..\wordpress\PeachPied.WordPress.msbuildproj" />
   </ItemGroup>
 

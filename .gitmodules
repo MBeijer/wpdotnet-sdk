@@ -1,4 +1,0 @@
-[submodule "peachpie"]
-	path = peachpie
-	url = https://github.com/MBeijer/peachpie.git
-	branch = dev

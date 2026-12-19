@@ -32,12 +32,11 @@
     </Description>
   </PropertyGroup>
 	
-  <!-- generate "Version.props" file with current Sdk version -->
-  <Target Name="WriteSdkVersionProps" BeforeTargets="GenerateNuspec;CollectPackageReferences">
-    <PropertyGroup>
-      <_PluginCompilerVersion>$(PeachpieVersion)</_PluginCompilerVersion>
-      <_PluginCompilerVersion Condition="'$(PeachpieForkVersion)' != ''">$(PeachpieForkVersion)</_PluginCompilerVersion>
-    </PropertyGroup>
+  <!-- Keep release-specific versions out of the source tree during restore. -->
+  <PropertyGroup>
+    <_PackedVersionProps>$(BaseIntermediateOutputPath)$(Configuration)/Sdk/Version.props</_PackedVersionProps>
+  </PropertyGroup>
+  <Target Name="WriteSdkVersionProps" BeforeTargets="GenerateNuspec">
     <ItemGroup>
       <_VLine Include="&lt;!-- This file has been generated. --&gt;" />
       <_VLine Include="&lt;Project xmlns=&quot;http://schemas.microsoft.com/developer/msbuild/2003&quot;&gt;" />
@@ -45,11 +44,12 @@
       <_VLine Include="  &lt;PropertyGroup&gt;" />
       <!-- <WpDotNetVersion Condition=" '$(WpDotNetVersion)'=='' ">1.0.0</WpDotNetVersion> -->
       <_VLine Include="    &lt;WpDotNetVersion Condition=&quot; '%24(WpDotNetVersion)'=='' &quot;&gt;$(PackageVersion)&lt;/WpDotNetVersion&gt;" />
-      <_VLine Include="    &lt;PeachpieVersion Condition=&quot; '%24(PeachpieVersion)'=='' &quot;&gt;$(_PluginCompilerVersion)&lt;/PeachpieVersion&gt;" />
+      <_VLine Include="    &lt;PeachpieVersion Condition=&quot; '%24(PeachpieVersion)'=='' &quot;&gt;$(PeachpiePackageVersion)&lt;/PeachpieVersion&gt;" />
       <_VLine Include="  &lt;/PropertyGroup&gt;" />
       <_VLine Include="&lt;/Project&gt;" />
     </ItemGroup>
-    <WriteLinesToFile File="Sdk/Version.props" Overwrite="true" Lines="@(_VLine)" />
+    <MakeDir Directories="$(BaseIntermediateOutputPath)$(Configuration)/Sdk" />
+    <WriteLinesToFile File="$(_PackedVersionProps)" Overwrite="true" Lines="@(_VLine)" />
   </Target>
 
   <ItemGroup>
@@ -61,6 +61,7 @@
   <ItemGroup>
     <None Include="build\*" Pack="true" PackagePath="build\" />
     <None Include="buildMultiTargeting\*" Pack="true" PackagePath="buildMultiTargeting\" />
-    <None Include="Sdk\*" Pack="true" PackagePath="Sdk\" />
+    <None Include="Sdk\*" Exclude="Sdk\Version.props" Pack="true" PackagePath="Sdk\" />
+    <None Include="$(_PackedVersionProps)" Pack="true" PackagePath="Sdk/Version.props" />
   </ItemGroup>
 </Project>

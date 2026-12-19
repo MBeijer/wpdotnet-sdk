@@ -24,3 +24,5 @@ wordpress/wp-content/*
 !wordpress/wp-content/mu-plugins/
 wordpress/wp-content/mu-plugins/*
 !wordpress/wp-content/mu-plugins/bedrock-autoloader.php
+
+peachpie

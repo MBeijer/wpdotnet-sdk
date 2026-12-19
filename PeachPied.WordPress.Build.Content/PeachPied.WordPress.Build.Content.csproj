@@ -10,19 +10,22 @@
          Preserve the explicit Release configuration on that reference. -->
     <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(UsePeachpieSource)' != 'true'">
+    <PackageReference Include="Peachpie.CodeAnalysis" Version="[$(PeachpiePackageVersion)]" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UsePeachpieSource)' == 'true'">
     <!-- A Debug compiler can terminate the entire build on a compiler assertion.
          Keep the build tool on the Release compiler even for Debug applications. -->
-    <ProjectReference Include="../peachpie/src/Peachpie.CodeAnalysis/Peachpie.CodeAnalysis.csproj"
+    <ProjectReference Include="$(PeachpieSource)/Peachpie.CodeAnalysis/Peachpie.CodeAnalysis.csproj"
                       AdditionalProperties="Configuration=Release;RollForward=Major" />
-    <ProjectReference Include="../peachpie/src/Peachpie.NET.Sdk/Peachpie.NET.Sdk.csproj"
+    <ProjectReference Include="$(PeachpieSource)/Peachpie.NET.Sdk/Peachpie.NET.Sdk.csproj"
                       AdditionalProperties="PackageOnlyBuild=false;GeneratePackageOnBuild=false"
                       PrivateAssets="all" />
   </ItemGroup>
   <!-- IDE builds resolve references by path and can skip out-of-solution projects
        and alternate configurations. Build the actual tool inputs in that case. -->
   <Target Name="BuildContentTools" BeforeTargets="ResolveProjectReferences"
-          Condition="'$(DesignTimeBuild)' != 'true' and ('$(BuildingInsideVisualStudio)' == 'true' or '$(BuildProjectReferences)' == 'false')">
+          Condition="'$(UsePeachpieSource)' == 'true' and '$(DesignTimeBuild)' != 'true' and ('$(BuildingInsideVisualStudio)' == 'true' or '$(BuildProjectReferences)' == 'false')">
     <MSBuild Projects="@(ProjectReference)" Targets="Build"
              Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)"
              RemoveProperties="BuildProjectReferences;BuildingInsideVisualStudio" />

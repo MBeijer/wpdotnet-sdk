@@ -1,18 +1,18 @@
 <Project>
+  <Import Project="Peachpie.props" Condition="'$(PeachpiePackageVersion)' == ''" />
   <PropertyGroup>
     <WordPressRuntimeImported>true</WordPressRuntimeImported>
-    <PeachpieSource>$(MSBuildThisFileDirectory)peachpie/src</PeachpieSource>
   </PropertyGroup>
 
   <!-- Compile core and each bridge with the same compiler as the site modules. -->
-  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.msbuildproj'">
+  <PropertyGroup Condition="'$(UsePeachpieSource)' == 'true' and '$(MSBuildProjectExtension)' == '.msbuildproj'">
     <_PhpBuildTools>$(MSBuildThisFileDirectory)PeachPied.WordPress.Build.Content/bin/$(Configuration)/net11.0</_PhpBuildTools>
     <PeachpieCompilerFullPath>$(_PhpBuildTools)/Peachpie.CodeAnalysis.dll</PeachpieCompilerFullPath>
     <PeachpieCompilerFullPath Condition="'$(OS)' == 'Windows_NT'">$(_PhpBuildTools)/Peachpie.CodeAnalysis.exe</PeachpieCompilerFullPath>
   </PropertyGroup>
   <UsingTask TaskName="Peachpie.NET.Sdk.Tools.BuildTask" AssemblyFile="$(_PhpBuildTools)/Peachpie.NET.Sdk.dll"
-             Condition="'$(MSBuildProjectExtension)' == '.msbuildproj'" Override="true" />
-  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.msbuildproj'">
+             Condition="'$(UsePeachpieSource)' == 'true' and '$(MSBuildProjectExtension)' == '.msbuildproj'" Override="true" />
+  <ItemGroup Condition="'$(UsePeachpieSource)' == 'true' and '$(MSBuildProjectExtension)' == '.msbuildproj'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)PeachPied.WordPress.Build.Content/PeachPied.WordPress.Build.Content.csproj"
                       ReferenceOutputAssembly="false" PrivateAssets="all" Private="false" />
     <CustomAdditionalCompileInputs Include="$(_PhpBuildTools)/Peachpie.CodeAnalysis.dll;$(_PhpBuildTools)/Peachpie.NET.Sdk.dll" />
@@ -24,15 +24,17 @@
     <PackageReference Remove="Peachpie.App" />
     <!-- The GD project supplies its own image backend in graphics-enabled builds. -->
     <PackageReference Remove="SixLabors.ImageSharp.Drawing" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Runtime/Peachpie.Runtime.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library/Peachpie.Library.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/PDO/Peachpie.Library.PDO/Peachpie.Library.PDO.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library.MsSql/Peachpie.Library.MsSql.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library.MySql/Peachpie.Library.MySql.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library.Network/Peachpie.Library.Network.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library.Tokenizer/Peachpie.Library.Tokenizer.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library.XmlDom/Peachpie.Library.XmlDom.csproj" />
-    <ProjectReference Include="$(PeachpieSource)/Peachpie.Library.Graphics/Peachpie.Library.Graphics.csproj"
+    <_RuntimeModule Include="Peachpie.Runtime/Peachpie.Runtime.csproj" />
+    <_RuntimeModule Include="Peachpie.Library/Peachpie.Library.csproj" />
+    <_RuntimeModule Include="PDO/Peachpie.Library.PDO/Peachpie.Library.PDO.csproj" />
+    <_RuntimeModule Include="Peachpie.Library.MsSql/Peachpie.Library.MsSql.csproj" />
+    <_RuntimeModule Include="Peachpie.Library.MySql/Peachpie.Library.MySql.csproj" />
+    <_RuntimeModule Include="Peachpie.Library.Network/Peachpie.Library.Network.csproj" />
+    <_RuntimeModule Include="Peachpie.Library.Tokenizer/Peachpie.Library.Tokenizer.csproj" />
+    <_RuntimeModule Include="Peachpie.Library.XmlDom/Peachpie.Library.XmlDom.csproj" />
+    <_RuntimeModule Include="Peachpie.Library.Graphics/Peachpie.Library.Graphics.csproj"
                       Condition="'$(EnableWordPressGraphics)' == 'true'" />
+    <ProjectReference Include="@(_RuntimeModule->'$(PeachpieSource)/%(Identity)')" Condition="'$(UsePeachpieSource)' == 'true'" />
+    <PackageReference Include="@(_RuntimeModule->'%(Filename)')" Version="[$(PeachpiePackageVersion)]" Condition="'$(UsePeachpieSource)' != 'true'" />
   </ItemGroup>
 </Project>

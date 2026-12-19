@@ -284,3 +284,6 @@ site
 *.key
 *.snk
 !/AssemblyPublicKey.snk
+
+# Optional independent PeachPie checkout for local development
+/peachpie/

@@ -1,7 +1,7 @@
-<!-- This file has been generated. -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-<PropertyGroup>
-<WpDotNetVersion Condition=" '$(WpDotNetVersion)'=='' ">7.2</WpDotNetVersion>
-<PeachpieVersion Condition=" '$(PeachpieVersion)'=='' ">1.1.11</PeachpieVersion>
-</PropertyGroup>
+  <!-- Source builds use global.json. The NuGet package carries its release versions. -->
+  <Import Project="Version.props" Sdk="Peachpie.NET.Sdk" Condition="'$(PeachpieVersion)' == ''" />
+  <PropertyGroup>
+    <WpDotNetVersion Condition="'$(WpDotNetVersion)' == ''">current</WpDotNetVersion>
+  </PropertyGroup>
 </Project>

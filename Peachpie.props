@@ -1,0 +1,8 @@
+<Project>
+  <!-- Capture the SDK version before individual projects set their own properties. -->
+  <Import Project="Version.props" Sdk="Peachpie.NET.Sdk" Condition="'$(PeachpieVersion)' == ''" />
+  <PropertyGroup>
+    <PeachpiePackageVersion>$(PeachpieVersion)</PeachpiePackageVersion>
+    <PeachpieSource>$(MSBuildThisFileDirectory)peachpie/src</PeachpieSource>
+  </PropertyGroup>
+</Project>

@@ -24,7 +24,6 @@ libraries install under `wordpress/`. Each website manages its own plugins
 and themes through its own Composer manifest.
 
 ```sh
-git submodule update --init peachpie
 composer install --no-autoloader --ignore-platform-req=php
 dotnet build wpdotnet-sdk.sln -m:1
 ```
@@ -33,10 +32,18 @@ Keep `--no-autoloader` on SDK installs and updates. PeachPie compiles the
 libraries with WordPress. Generating a second Composer loader in core can
 bind a plugin to a different loader from the one it registers at runtime.
 
-The source build uses the public MSBuild SDK in `global.json` to bootstrap
-the compiler from the pinned PeachPie submodule. The submodule tracks `dev`.
-Commit its updated revision after verifying a compiler upgrade. Run Composer
-normally in the separate site repository so its plugins get an autoloader.
+The SDK restores the PeachPie compiler, runtime and libraries from PreagonalNET.
+`global.json` pins the compiler version, and `NuGet.Config` maps the fork's
+packages to the private feed. The three upstream PeachPie dependencies and
+other public packages restore from nuget.org. When building from a parent
+solution, use the same source mapping and SDK pin at the solution root.
+
+For local compiler development, clone the [PeachPie fork](https://github.com/MBeijer/peachpie)
+into the ignored `peachpie/` directory and build with `-p:UsePeachpieSource=true`.
+The build uses the Release compiler even for Debug applications. Docker excludes
+the local checkout, and CI always uses published packages.
+
+Run Composer normally in each site repository so its plugins get an autoloader.
 
 ## Jenkins and Renovate
 
@@ -57,17 +64,15 @@ Composer before compiling the solution with .NET 11. The Docker host and
 Renovate need read access to `packages.home.eevul.net`. Enable Renovate on
 `dev` in both forks so it can track Docker image digests and package versions.
 
-Run the [PeachPie tag job](peachpie) first. Jenkins looks up the numeric tag
-on the exact submodule commit. A release fails if that commit has no release
-tag. Successful `dev` builds create tags starting at `7.2.0`, then increment
+Publish the PeachPie release to PreagonalNET before updating the
+`Peachpie.NET.Sdk` pin in `global.json`. Successful `dev` builds create tags starting at `7.2.0`, then increment
 the patch. A `main` release increments the minor version and resets the patch.
 Only successful numeric tag jobs publish to PreagonalNET. Jenkins archives
 `package-version.txt`, the packages and test reports.
 
-To build and test locally from an initialized checkout, run
+To build and test locally with Docker, run
 
 ```sh
-git submodule update --init peachpie
 docker build --platform linux/amd64 -t wpdotnet-local .
 docker run --rm --platform linux/amd64 wpdotnet-local dotnet test tests/Build.Plugin.Tests -c Release --no-build
 ```
