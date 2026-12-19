@@ -55,7 +55,9 @@ Extension and Discord Notifier. Use the same Jenkins script approvals as
 Eevul.Common for stopping older builds.
 
 Configure `MBEIJER_GITHUB_TOKEN` and `EEVULNET_NUGET_TOKEN` as Jenkins secret
-text credentials. Supply `GS2EMU_WEBHOOK` through Jenkins. Keep credentials
+text credentials. Use the Jenkins username and password credential
+`registry-eevulnet` to pull the private Composer image from `packages.home.eevul.net`.
+Supply `GS2EMU_WEBHOOK` through Jenkins. Keep credentials
 available only to trusted jobs. The GitHub token needs permission to create
 tags on this repository.
 

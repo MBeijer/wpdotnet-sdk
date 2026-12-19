@@ -44,8 +44,10 @@ def buildStepDocker() {
     def customImage
 
     stage("Building NuGet Package") {
-        customImage = docker.build("eevul/wpdotnet-sdk:${EXTRA_VER}",
-            "--platform linux/amd64 --build-arg BUILD_CONFIGURATION=Release --build-arg VER=${VER} --load --pull -f Dockerfile .")
+        docker.withRegistry('https://packages.home.eevul.net', 'registry-eevulnet') {
+            customImage = docker.build("eevul/wpdotnet-sdk:${EXTRA_VER}",
+                "--platform linux/amd64 --build-arg BUILD_CONFIGURATION=Release --build-arg VER=${VER} --load --pull -f Dockerfile .")
+        }
     }
 
     stage("Run tests...") {
