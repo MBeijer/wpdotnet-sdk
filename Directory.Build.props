@@ -2,6 +2,12 @@
 
   <Import Project="Peachpie.props" />
 
+  <!-- A background package restore must not replace the local runtime project graph. -->
+  <PropertyGroup Condition="'$(UsePeachpieSource)' == 'true' and '$(BaseIntermediateOutputPath)' == '' and '$(MSBuildProjectExtensionsPath)' == ''">
+    <BaseIntermediateOutputPath>obj/peachpie-source/</BaseIntermediateOutputPath>
+    <DefaultItemExcludesInProjectFolder>$(DefaultItemExcludesInProjectFolder);obj/**</DefaultItemExcludesInProjectFolder>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.msbuildproj' and Exists('$(MSBuildProjectDirectory)/wp-includes/version.php')">
     <_CompileWordPressCore>true</_CompileWordPressCore>
     <CustomBeforeSdkTargets Condition="'$(UsePeachpieSource)' == 'true'">$(PeachpieSource)/Peachpie.NET.Sdk/build/Peachpie.NET.Sdk.props</CustomBeforeSdkTargets>
