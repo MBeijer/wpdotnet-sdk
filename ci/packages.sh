@@ -13,7 +13,7 @@ fi
 dotnet build wpdotnet-sdk.sln -c Release -m:1 "-p:WpPackageVersion=$version" \
     -p:UsePeachpieSource=false "-p:PackageOutputPath=$output"
 # Check the SDK artifacts before running tests or publishing.
-for id in PeachPied.WordPress PeachPied.WordPress.AspNetCore PeachPied.WordPress.Build.Plugin PeachPied.WordPress.DotNetBridge; do
+for id in PeachPied.WordPress PeachPied.WordPress.AspNetCore PeachPied.WordPress.Build.Plugin PeachPied.WordPress.Build.Content PeachPied.WordPress.DotNetBridge; do
     test -s "$output/$id.$version.nupkg" || { echo "Missing package $id $version" >&2; exit 1; }
 done
 if [[ ${BUILD_ONLY:-0} != 1 ]]; then

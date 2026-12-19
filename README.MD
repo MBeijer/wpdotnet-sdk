@@ -17,6 +17,14 @@ by the same job. The two packages have independent versions.
 dotnet add package PeachPied.WordPress.AspNetCore --version SDK_VERSION
 ```
 
+Sites that compile Composer content can reference
+`PeachPied.WordPress.Build.Content` with `PrivateAssets="all"` from the .NET
+project in `wp-content/`. Reference `PeachPied.WordPress` at the same release
+with `ExcludeAssets="contentFiles"` in that project. The tool reads the site's
+Composer installation and writes a module manifest and assemblies under
+`WordPress.Modules/`. The server should reference the core and bridge packages
+directly to receive their content files.
+
 ## Building the SDK from source
 
 Use Git, Composer 2 and the .NET 11 SDK. Run these commands from the `dev` checkout. WordPress and the shared Bedrock

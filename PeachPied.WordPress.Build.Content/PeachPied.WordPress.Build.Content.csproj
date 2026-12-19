@@ -4,7 +4,10 @@
     <OutputType>Exe</OutputType>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <IsPackable>false</IsPackable>
+    <Description>Build-time compiler for Composer-installed WordPress plugins and themes.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackContentCompiler</TargetsForTfmSpecificContentInPackage>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- A site solution references the compiler outside its solution graph.
          Preserve the explicit Release configuration on that reference. -->
@@ -22,6 +25,16 @@
                       AdditionalProperties="PackageOnlyBuild=false;GeneratePackageOnBuild=false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <!-- The compiler runs in its own process. Keep compiler dependencies out of the site. -->
+  <ItemGroup>
+    <None Update="build/$(AssemblyName).targets" Pack="true" PackagePath="build/$(AssemblyName).targets" />
+  </ItemGroup>
+  <Target Name="PackContentCompiler" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(TargetPath);$(ProjectDepsFilePath);$(ProjectRuntimeConfigFilePath)" PackagePath="tools/" />
+      <TfmSpecificPackageFile Include="@(ReferenceCopyLocalPaths)" PackagePath="tools/%(ReferenceCopyLocalPaths.DestinationSubDirectory)" />
+    </ItemGroup>
+  </Target>
   <!-- IDE builds resolve references by path and can skip out-of-solution projects
        and alternate configurations. Build the actual tool inputs in that case. -->
   <Target Name="BuildContentTools" BeforeTargets="ResolveProjectReferences"
