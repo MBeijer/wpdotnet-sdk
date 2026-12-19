@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Devsense.PHP.Syntax;
 using Devsense.PHP.Syntax.Ast;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Emit;
 using Microsoft.CodeAnalysis.Text;
 using Pchp.CodeAnalysis;
 
@@ -144,7 +145,9 @@ while (dependencies.Count != 0)
     {
         var compilation = PhpCompilation.Create(name, sources, platform.Concat(references), options: options);
         using var buffer = new MemoryStream();
-        var result = compilation.Emit(buffer);
+        // Keep the source map with the compiled module wherever it is loaded.
+        var result = compilation.Emit(buffer, options: new EmitOptions(
+            debugInformationFormat: DebugInformationFormat.Embedded, pdbFilePath: name + ".pdb"));
         var invalidEntryPoint = false;
         foreach (var warning in result.Diagnostics.Where(d => d.Id == "PHP5039"))
         {

@@ -1,0 +1,9 @@
+<idea-plugin require-restart="true">
+  <id>net.peachpied.rider.php-navigation</id>
+  <name>PeachPied PHP Navigation</name>
+  <version>1.0.0</version>
+  <vendor>PeachPied</vendor>
+  <idea-version since-build="263" until-build="263.*"/>
+  <depends>com.intellij.modules.rider</depends>
+  <description>Navigate from C# references to the original local PHP declarations compiled by PeachPie.</description>
+</idea-plugin>

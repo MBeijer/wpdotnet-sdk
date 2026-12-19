@@ -25,9 +25,11 @@ public static class ServiceCollectionExtensions
 			services.Configure(config);
 
 		// The core bridge publishes the request's WpApp before configuring WordPress plugins.
-		services.AddScoped<IWpApp, WpApp>(provider =>
+		services.AddScoped<WpApp>(provider =>
 			provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.GetOrCreateContext().TryGetProperty<WpApp>()
 			?? throw new InvalidOperationException("The WordPress bridge has not started in this request."));
+
+		services.AddScoped<IWpApp>(provider => provider.GetRequiredService<WpApp>());
 
 		services.AddSingleton<IWpPluginLogger, Logger>();
 

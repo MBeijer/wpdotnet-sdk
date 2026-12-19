@@ -8,7 +8,7 @@ Each site supplies its own host, plugins, themes and configuration.
 ## Install from private NuGet
 
 Follow the [PeachPie feed setup](https://github.com/MBeijer/peachpie/blob/dev/README.md#install-this-fork)
-in your site repository. Use the WordPress Jenkins build's `package-version.txt` as
+in your site repository. Use the WordPress Jenkins **tag** build's `package-version.txt` as
 `SDK_VERSION` in the following command. If the site compiles PHP, pin
 `Peachpie.NET.Sdk` in the site's `global.json` to the **PeachPie** version printed
 by the same job. The two packages have independent versions.
@@ -40,21 +40,63 @@ normally in the separate site repository so its plugins get an autoloader.
 
 ## Jenkins and Renovate
 
-Create a Multibranch Pipeline on the `master` agent label with the root
-`Jenkinsfile`, Git, Bash, Docker Pipeline and the secret text credential
-`EEVULNET_NUGET_TOKEN`. Use a trusted job for publishing. Build the pinned
-[PeachPie commit](peachpie) in Jenkins first so the matching dependencies
-are available on PreagonalNET. Only successful `dev` builds outside pull
-requests and tags push packages. Jenkins archives the version, packages
-and test reports. To reproduce the package build locally after Composer,
-use an empty `artifacts/packages` directory and run
+Create a Multibranch Pipeline with the root `Jenkinsfile`. Enable branch and
+tag discovery and configure the build strategy to run new numeric tags. The
+`master` agent needs Git, Bash and curl. The `amd64` agent needs Git and Docker
+with BuildKit. Install Docker Pipeline, Pipeline Utility Steps, xUnit, Email
+Extension and Discord Notifier. Use the same Jenkins script approvals as
+Eevul.Common for stopping older builds.
+
+Configure `MBEIJER_GITHUB_TOKEN` and `EEVULNET_NUGET_TOKEN` as Jenkins secret
+text credentials. Supply `GS2EMU_WEBHOOK` through Jenkins. Keep credentials
+available only to trusted jobs. The GitHub token needs permission to create
+tags on this repository.
+
+The Dockerfile installs the locked WordPress and Bedrock dependencies with
+Composer before compiling the solution with .NET 11. The Docker host and
+Renovate need read access to `packages.home.eevul.net`. Enable Renovate on
+`dev` in both forks so it can track Docker image digests and package versions.
+
+Run the [PeachPie tag job](peachpie) first. Jenkins looks up the numeric tag
+on the exact submodule commit. A release fails if that commit has no release
+tag. Successful `dev` builds create tags starting at `7.2.0`, then increment
+the patch. A `main` release increments the minor version and resets the patch.
+Only successful numeric tag jobs publish to PreagonalNET. Jenkins archives
+`package-version.txt`, the packages and test reports.
+
+To build and test locally from an initialized checkout, run
 
 ```sh
-bash ci/packages.sh "$(bash ci/version.sh)" "$(bash peachpie/ci/version.sh)"
+git submodule update --init peachpie
+docker build --platform linux/amd64 -t wpdotnet-local .
+docker run --rm --platform linux/amd64 wpdotnet-local dotnet test tests/Build.Plugin.Tests -c Release --no-build
 ```
 
-Enable Renovate for both forks and make sure it reads the configuration
-on `dev`. Each repository updates its own dependencies.
+## Navigate to PHP from C# in Rider
+
+Build the site once to generate the module manifest. C# projects that import
+the site's module references need them during design-time assembly resolution
+as well as compilation. In a site using `ReferenceWordPressModules`, add this
+target to the site's top-level `Directory.Build.targets`.
+
+```xml
+<Project>
+  <!-- Rider can stop at assembly resolution without running CoreCompile.
+       Resolve the same module manifest as the compiler, once per design-time build. -->
+  <Target Name="ResolveSiteModulesForEditor" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(DesignTimeBuild)' == 'true' and '$(MSBuildProjectExtension)' == '.csproj'
+                     and '@(ProjectReference->WithMetadataValue('OutputItemType', '_WordPressContent'))' != ''"
+          DependsOnTargets="ReferenceWordPressModules" />
+</Project>
+```
+
+For Rider 2026.3 on macOS, run `bash tools/PeachPied.WordPress.Rider/install.sh`
+and restart Rider. Set `RIDER_APP` and `RIDER_CONFIG` when using a different app
+or profile location. The extension targets Rider's .NET 10 backend. It reads
+the compiled type's PHP source path and searches the local checkout for the
+matching declaration. Go to Definition needs the corresponding PHP sources
+on disk. To uninstall, remove the `PeachPied.WordPress.Rider` folder from
+the profile's `plugins` directory and restart Rider.
 
 ## How to add WordPress into your ASP.NET Core app
 

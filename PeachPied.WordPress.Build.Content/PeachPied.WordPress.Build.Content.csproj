@@ -19,4 +19,12 @@
                       AdditionalProperties="PackageOnlyBuild=false;GeneratePackageOnBuild=false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <!-- IDE builds resolve references by path and can skip out-of-solution projects
+       and alternate configurations. Build the actual tool inputs in that case. -->
+  <Target Name="BuildContentTools" BeforeTargets="ResolveProjectReferences"
+          Condition="'$(DesignTimeBuild)' != 'true' and ('$(BuildingInsideVisualStudio)' == 'true' or '$(BuildProjectReferences)' == 'false')">
+    <MSBuild Projects="@(ProjectReference)" Targets="Build"
+             Properties="Configuration=$(Configuration);TargetFramework=$(TargetFramework)"
+             RemoveProperties="BuildProjectReferences;BuildingInsideVisualStudio" />
+  </Target>
 </Project>
