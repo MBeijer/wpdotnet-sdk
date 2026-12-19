@@ -1,4 +1,8 @@
 <Project>
+  <Import Project="PhpRuntime.targets" Condition="'$(MSBuildProjectExtension)' == '.msbuildproj'" />
+
+  <Import Project="PeachPied.WordPress.Build.Content/Content.targets"
+          Condition="'$(MSBuildProjectExtension)' == '.msbuildproj' and ('$(WpContentTarget)' == '../' or Exists('$(MSBuildProjectDirectory)/wp-includes/version.php'))" />
 
   <PropertyGroup>
     <GeneratePackageOnBuild Condition="'$(IsPackable)' != 'false'">true</GeneratePackageOnBuild>

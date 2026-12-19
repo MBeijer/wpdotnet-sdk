@@ -14,35 +14,24 @@
   <!-- Sdk PeachPied.WordPress.Build.Plugin  -->
   <Import Project="$(MSBuildThisFileDirectory)../$(BuildPlugin)/Sdk/Sdk.props" />
 
-  <!-- copy the task dll into temp dir (TODO: AppDomain and shadow copy) -->
   <PropertyGroup>
-    <BuildPluginFramework Condition=" '$(MSBuildRuntimeType)'!='Core' ">net472</BuildPluginFramework>
-    <BuildPluginFramework Condition=" '$(BuildPluginFramework)'=='' ">net6.0</BuildPluginFramework>
+    <BuildPluginFramework>net11.0</BuildPluginFramework>
     <BuildPluginTaskAssembly>$(MSBuildThisFileDirectory)../$(BuildPlugin)/bin/$(Configuration)/$(BuildPluginFramework)/publish/$(BuildPlugin).dll</BuildPluginTaskAssembly>
-    <BuildPluginTaskAssemblyOriginal>$(BuildPluginTaskAssembly)</BuildPluginTaskAssemblyOriginal>
-    <_BuildPluginTmp>$([System.IO.Path]::GetTempPath())PhpPlugin.Build/$([System.Guid]::NewGuid())/</_BuildPluginTmp>
-    <BuildPluginTaskAssembly>$(_BuildPluginTmp)$(BuildPlugin).dll</BuildPluginTaskAssembly>
   </PropertyGroup>
 
-  <!-- ensure PeachPied.WordPress.Build.Plugin is built -->
-  <Target Name="BuildPluginTaskAssembly" BeforeTargets="CopyBuildPluginTaskAssembly">
-    <MSBuild Projects="$(MSBuildThisFileDirectory)../$(BuildPlugin)/$(BuildPlugin).csproj" Targets="Restore" Properties="TargetFramework=$(BuildPluginFramework)" />
-    <MSBuild Projects="$(MSBuildThisFileDirectory)../$(BuildPlugin)/$(BuildPlugin).csproj" Targets="Publish" Properties="TargetFramework=$(BuildPluginFramework);IsPackable=false;" />
-  </Target>
-
-  <!-- try to cleanup previous tmp files and copy new build output -->
-  <Target Name="CopyBuildPluginTaskAssembly" BeforeTargets="WpPropertiesCore" >
-    <ItemGroup>
-      <_FilesToDelete Include="$(_BuildPluginTmp)../**/*"/>
-      <_DirsToDelete Include="$([System.IO.Directory]::GetDirectories(&quot;$(_BuildPluginTmp)..&quot;))" Condition=" Exists('$(_BuildPluginTmp)..') "/>
-      <_CopyItems Include="$(BuildPluginTaskAssemblyOriginal)/../*.*" />
-    </ItemGroup>
-    <Delete Files="@(_FilesToDelete)" ContinueOnError="true" />
-    <RemoveDir Directories="@(_DirsToDelete)" ContinueOnError="true" />
-    <Copy SourceFiles="@(_CopyItems)" DestinationFolder="$(_BuildPluginTmp)" />
+  <!-- dotnet build disables default source items during restore, when this task is first needed. -->
+  <Target Name="BuildPluginTaskAssembly" BeforeTargets="WpPropertiesCore">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../$(BuildPlugin)/$(BuildPlugin).csproj"
+             Targets="Restore" Properties="TargetFramework=$(BuildPluginFramework)" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../$(BuildPlugin)/$(BuildPlugin).csproj"
+             Targets="Publish"
+             RemoveProperties="PublishDir;EnableDefaultCompileItems;EnableDefaultEmbeddedResourceItems;EnableDefaultNoneItems"
+             Properties="TargetFramework=$(BuildPluginFramework);IsPackable=false" />
   </Target>
 
   <!-- Sdk PeachPied.WordPress.Build.Plugin  -->
   <Import Project="$(MSBuildThisFileDirectory)../$(BuildPlugin)/Sdk/Sdk.targets" />
 
+  <!-- Themes outside the SDK do not inherit its Directory.Build.targets. -->
+  <Import Project="../PhpRuntime.targets" Condition="'$(WordPressRuntimeImported)' != 'true'" />
 </Project>

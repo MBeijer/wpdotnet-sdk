@@ -1,137 +1,135 @@
-﻿using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Emit;
-using Microsoft.CodeAnalysis.Text;
-using Pchp.CodeAnalysis;
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Threading;
+using Microsoft.CodeAnalysis;
+using Pchp.CodeAnalysis;
+using Pchp.Core;
+using Pchp.Library;
+using Peachpie.Library.MySql;
+using Peachpie.Library.Network;
+using Peachpie.Library.XmlDom;
 
-namespace PeachPied.WordPress.HotPlug
+namespace PeachPied.WordPress.HotPlug;
+
+sealed class CompilerProvider(string rootPath)
 {
-    sealed class CompilerProvider
-    {
-        public string RootPath { get; }
+	public string RootPath { get; } = rootPath ?? throw new ArgumentNullException(nameof(rootPath));
 
-        PhpCompilation _compilation;
-        IAssemblySymbol _assemblytmp;
+	private PhpCompilation  _compilation;
+	private IAssemblySymbol _assemblytmp;
 
-        public CompilerProvider(string rootPath)
-        {
-            this.RootPath = rootPath ?? throw new ArgumentNullException(nameof(rootPath));
-        }
+	private PhpCompilation CoreCompilation
+	{
+		get
+		{
+			if (_compilation == null)
+			{
+				if (Interlocked.CompareExchange(ref _compilation, CreateDefaultCompilation(), null) == null)
+				{
+					// bind reference manager, cache all references
+					_assemblytmp = _compilation.Assembly;
+				}
+			}
 
-        PhpCompilation CoreCompilation
-        {
-            get
-            {
-                if (_compilation == null)
-                {
-                    if (Interlocked.CompareExchange(ref _compilation, CreateDefaultCompilation(), null) == null)
-                    {
-                        // bind reference manager, cache all references
-                        _assemblytmp = _compilation.Assembly;
-                    }
-                }
+			//
+			return _compilation;
+		}
+	}
 
-                //
-                return _compilation;
-            }
-        }
+	private PhpCompilation CreateDefaultCompilation()
+	{
+		return PhpCompilation.Create("project",
+		                             references: MetadataReferences().Select(CreateMetadataReference),
+		                             syntaxTrees: [],
+		                             options: new(
+			                             specificDiagnosticOptions: IgnoredWarnings.Select(id => new KeyValuePair<string, ReportDiagnostic>(id, ReportDiagnostic.Hidden)),
+			                             outputKind: OutputKind.DynamicallyLinkedLibrary,
+			                             baseDirectory: RootPath,
+			                             sdkDirectory: null));
+	}
 
-        PhpCompilation CreateDefaultCompilation()
-        {
-            return PhpCompilation.Create("project",
-                references: MetadataReferences().Select(CreateMetadataReference),
-                syntaxTrees: Array.Empty<PhpSyntaxTree>(),
-                options: new PhpCompilationOptions(
-                    specificDiagnosticOptions: IgnoredWarnings.Select(id => new KeyValuePair<string, ReportDiagnostic>(id, ReportDiagnostic.Hidden)),
-                    outputKind: OutputKind.DynamicallyLinkedLibrary,
-                    baseDirectory: RootPath,
-                    sdkDirectory: null));
-        }
+	public PhpCompilation CreateCompilation(string assemblyName, IEnumerable<PhpSyntaxTree> sources, bool debug)
+	{
+		var compilation = (PhpCompilation)CoreCompilation
+		                                  //.WithLangVersion(languageVersion)
+		                                  .WithAssemblyName(assemblyName)
+		                                  .AddSyntaxTrees(sources)
+			//.AddReferences(metadatareferences)
+			;
 
-        public PhpCompilation CreateCompilation(string assemblyName, IEnumerable<PhpSyntaxTree> sources, bool debug)
-        {
-            var compilation = (PhpCompilation)CoreCompilation
-                    //.WithLangVersion(languageVersion)
-                    .WithAssemblyName(assemblyName)
-                    .AddSyntaxTrees(sources)
-                    //.AddReferences(metadatareferences)
-                    ;
+		if (debug)
+		{
+			compilation = compilation.WithPhpOptions(compilation.Options.WithOptimizationLevel(OptimizationLevel.Debug).WithDebugPlusMode(true));
+		}
+		else
+		{
+			compilation = compilation.WithPhpOptions(compilation.Options.WithOptimizationLevel(OptimizationLevel.Release));
+		}
 
-            if (debug)
-            {
-                compilation = compilation.WithPhpOptions(compilation.Options.WithOptimizationLevel(OptimizationLevel.Debug).WithDebugPlusMode(true));
-            }
-            else
-            {
-                compilation = compilation.WithPhpOptions(compilation.Options.WithOptimizationLevel(OptimizationLevel.Release));
-            }
+		return compilation;
+	}
 
-            return compilation;
-        }
+	private static MetadataReference CreateMetadataReference(string path) => MetadataReference.CreateFromFile(path);
 
-        static MetadataReference CreateMetadataReference(string path) => MetadataReference.CreateFromFile(path);
+	/// <summary>
+	/// Collect references we have to pass to the compilation.
+	/// </summary>
+	private static IEnumerable<string> MetadataReferences()
+	{
+		// implicit references
+		var impl = new List<Assembly>(8)
+		{
+			typeof(object).Assembly,                 // mscorlib (or System.Runtime)
+			typeof(Context).Assembly,      // Peachpie.Runtime
+			typeof(Strings).Assembly,   // Peachpie.Library
+			typeof(MySql).Assembly,
+			typeof(CURLFunctions).Assembly,
+			typeof(XmlDom).Assembly,
+			typeof(WP).Assembly,                     // WordPress and its dependencies
+		};
 
-        /// <summary>
-        /// Collect references we have to pass to the compilation.
-        /// </summary>
-        static IEnumerable<string> MetadataReferences()
-        {
-            // implicit references
-            var impl = new List<Assembly>(8)
-            {
-                typeof(object).Assembly,                 // mscorlib (or System.Runtime)
-                typeof(Pchp.Core.Context).Assembly,      // Peachpie.Runtime
-                typeof(Pchp.Library.Strings).Assembly,   // Peachpie.Library
-                typeof(Peachpie.Library.Graphics.PhpGd2).Assembly,
-                typeof(Peachpie.Library.MySql.MySql).Assembly,
-                typeof(Peachpie.Library.Network.CURLFunctions).Assembly,
-                typeof(Peachpie.Library.XmlDom.XmlDom).Assembly,
-                typeof(WP).Assembly,                     // WordPress and its dependencies
-            };
+		var set = new HashSet<Assembly>();
 
-            var set = new HashSet<Assembly>();
+		set.UnionWith(impl);
+		set.UnionWith(Context.GetScriptReferences());  // PHP assemblies, excluding eval'ed code
 
-            set.UnionWith(impl);
-            set.UnionWith(Pchp.Core.Context.GetScriptReferences());  // PHP assemblies, excluding eval'ed code
+		var todo = new List<Assembly>(set);
 
-            var todo = new List<Assembly>(set);
+		for (var i = 0; i < todo.Count; i++)
+		{
+			foreach (var refname in todo[i].GetReferencedAssemblies())
+			{
+				Assembly refassembly;
 
-            for (int i = 0; i < todo.Count; i++)
-            {
-                foreach (var refname in todo[i].GetReferencedAssemblies())
-                {
-                    Assembly refassembly;
+				try
+				{
+					refassembly = Assembly.Load(refname);
+				}
+				catch (Exception)
+				{
+					continue;
+				}
 
-                    try
-                    {
-                        refassembly = Assembly.Load(refname);
-                    }
-                    catch (Exception)
-                    {
-                        continue;
-                    }
+				if (refassembly != null && set.Add(refassembly))
+				{
+					todo.Add(refassembly);
+				}
+			}
+		}
 
-                    if (refassembly != null && set.Add(refassembly))
-                    {
-                        todo.Add(refassembly);
-                    }
-                }
-            }
+		return set.Select(ass => ass.Location);
+	}
 
-            return set.Select(ass => ass.Location);
-        }
+	/// <summary>
+	/// Set of diagnostics that are not important for the user to know.
+	/// </summary>
+	public static readonly HashSet<string> IgnoredWarnings =
+	[
+		with(StringComparer.OrdinalIgnoreCase), "PHP0125", "PHP5006", "PHP5008",
+		"PHP5010", "PHP5011", "PHP5026", "PHP5032",
+		"PHP6002", "PHP6003", "PHP6005",
+	];
 
-        /// <summary>
-        /// Set of diagnostics that are not important for the user to know.
-        /// </summary>
-        public static readonly HashSet<string> IgnoredWarnings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {"PHP0125", "PHP5006", "PHP5008", "PHP5010", "PHP5011", "PHP5026", "PHP5032", "PHP6002", "PHP6003", "PHP6005"};
-
-    }
 }

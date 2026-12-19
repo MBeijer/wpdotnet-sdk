@@ -1,69 +1,53 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Http;
 using Pchp.Core;
 
-namespace PeachPied.WordPress.AspNetCore.Internal
+namespace PeachPied.WordPress.AspNetCore.Internal;
+
+// simple background scheduler that invokes wp-cron.php in specified interval.
+internal sealed class WpCronScheduler(Action<Context> startup, TimeSpan interval, string rootPath)
 {
-    // simple background scheduler that invokes wp-cron.php in specified interval.
-    sealed class WpCronScheduler
-    {
-        public TimeSpan Interval { get; }
+	public TimeSpan        Interval { get; } = interval;
+	public Action<Context> Startup  { get; } = startup;
+	public string          RootPath { get; } = rootPath;
 
-        public Action<Context> Startup { get; }
+	private readonly CancellationTokenSource _cancel = new();
 
-        public string RootPath { get; }
+	private void ExecuteAsync()
+	{
+		try
+		{
+			using var ctx                       = Context.CreateEmpty();
 
-        readonly CancellationTokenSource _cancel = new CancellationTokenSource();
+			ctx.RootPath = ctx.WorkingDirectory = RootPath;        // wordpress content files location
+			Startup(ctx);                   // sets the settings constants
+			ctx.Include("", "wp-load.php", once: true); // include 'wp-load.php'
+			ctx.Include("", "wp-cron.php");             // include 'wp-cron.php'
+		}
+		catch
+		{
+			// TODO: log the exception
+		}
+	}
 
-        public WpCronScheduler(Action<Context> startup, TimeSpan interval, string rootpath)
-        {
-            this.Interval = interval;
-            this.Startup = startup;
-            this.RootPath = rootpath;
-        }
+	public void Stop()
+	{
+		_cancel.Cancel();
+	}
 
-        void ExecuteAsync()
-        {
-            try
-            {
-                using (var ctx = Context.CreateEmpty())
-                {
-                    ctx.RootPath = ctx.WorkingDirectory = RootPath;        // wordpress content files location
-                    Startup(ctx);                   // sets the settings constants
-                    ctx.Include("", "wp-load.php", once: true); // include 'wp-load.php'
-                    ctx.Include("", "wp-cron.php");             // include 'wp-cron.php'
-                }
-            }
-            catch
-            {
-                // TODO: log the exception
-            }
-        }
+	public static void StartScheduler(Action<Context> startup, TimeSpan interval, string rootpath)
+	{
+		var scheduler = new WpCronScheduler(startup, interval, rootpath);
+		_ = scheduler.Start();
+	}
 
-        public void Stop()
-        {
-            _cancel.Cancel();
-        }
-
-        public static void StartScheduler(Action<Context> startup, TimeSpan interval, string rootpath)
-        {
-            var scheduler = new WpCronScheduler(startup, interval, rootpath);
-            scheduler.Start();
-        }
-
-        public async void Start()
-        {
-            while (!_cancel.IsCancellationRequested)
-            {
-                await Task.Delay(Interval);
-                ExecuteAsync();
-            }
-        }
-    }
+	private async Task Start()
+	{
+		while (!_cancel.IsCancellationRequested)
+		{
+			await Task.Delay(Interval);
+			ExecuteAsync();
+		}
+	}
 }

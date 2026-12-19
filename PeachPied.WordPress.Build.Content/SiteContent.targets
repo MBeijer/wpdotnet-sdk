@@ -1,0 +1,49 @@
+<Project>
+  <!-- Import from a site's .NET content project. Keep each site's inputs and
+       intermediate assemblies local, even when several sites share the SDK. -->
+  <Import Project="../PhpRuntime.targets" />
+  <PropertyGroup>
+    <_SiteRoot>$([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))</_SiteRoot>
+    <_SiteCompiler>$(MSBuildThisFileDirectory)bin/$(Configuration)/net11.0/PeachPied.WordPress.Build.Content.dll</_SiteCompiler>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)PeachPied.WordPress.Build.Content.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" Private="false" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../wordpress/PeachPied.WordPress.msbuildproj" Private="false" />
+    <Content Include="plugins/**;themes/**;mu-plugins/**"
+             Exclude="**/test/**;**/tests/**;**/.git/**;**/node_modules/**"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest">
+      <Link>wordpress/wp-content/%(Identity)</Link>
+    </Content>
+  </ItemGroup>
+  <Target Name="BuildSiteModules" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(_SiteRoot)/vendor/composer/installed.json')"
+           Text="Run composer install in $(_SiteRoot) before building the site's plugins." />
+    <PropertyGroup>
+      <_SiteWork>$(IntermediateOutputPath)WordPress.Modules</_SiteWork>
+    </PropertyGroup>
+    <MakeDir Directories="$(_SiteWork)" />
+    <ItemGroup>
+      <_SiteScript Include="@(Content->WithMetadataValue('Extension', '.php'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_SiteWork)/sources.txt" Lines="@(_SiteScript->'%(FullPath)')" Overwrite="true" />
+    <WriteLinesToFile File="$(_SiteWork)/references.txt" Lines="@(ReferencePath->'%(FullPath)')" Overwrite="true" />
+    <Exec Command="dotnet &quot;$(_SiteCompiler)&quot; &quot;$(_SiteRoot)&quot; &quot;$(_SiteWork)&quot; --site" />
+  </Target>
+  <Target Name="IncludeSiteModules" BeforeTargets="GetCopyToPublishDirectoryItems;_GetCopyToOutputDirectoryItemsFromThisProject"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_SiteWork>$(IntermediateOutputPath)WordPress.Modules</_SiteWork>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_SiteWork)/modules.txt')" Text="Missing site module manifest. Build the site before publishing." />
+    <ReadLinesFromFile File="$(_SiteWork)/modules.txt">
+      <Output TaskParameter="Lines" ItemName="_SiteModules" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_SiteModules Include="modules.txt" />
+      <ContentWithTargetPath Include="$(_SiteWork)/%(_SiteModules.Identity)"
+                             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+                             TargetPath="WordPress.Modules/%(_SiteModules.Identity)" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,0 +1,25 @@
+{
+  "name": "peachpied/wordpress-core",
+  "description": "WordPress core and Bedrock bootstrap for the PeachPied SDK",
+  "type": "project",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.4",
+    "roots/wordpress": "^7.0.0",
+    "roots/bedrock-autoloader": "^1.0",
+    "roots/wp-config": "^1.0.0",
+    "roots/wp-password-bcrypt": "^1.0",
+    "oscarotero/env": "^2.0.0",
+    "vlucas/phpdotenv": "^5.0.0"
+  },
+  "config": {
+    "vendor-dir": "wordpress/vendor",
+    "preferred-install": "dist",
+    "allow-plugins": {
+      "roots/wordpress-core-installer": true
+    }
+  },
+  "extra": {
+    "wordpress-install-dir": "wordpress"
+  }
+}

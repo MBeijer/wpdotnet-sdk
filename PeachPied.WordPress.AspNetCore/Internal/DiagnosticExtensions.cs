@@ -1,81 +1,73 @@
-﻿using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using System;
-using System.Collections.Generic;
+﻿using System;
 using System.Diagnostics;
 using System.Reflection;
-using System.Text;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 
-namespace PeachPied.WordPress.AspNetCore.Internal
+namespace PeachPied.WordPress.AspNetCore.Internal;
+
+internal static class DiagnosticExtensions
 {
-    internal static class DiagnosticExtensions
-    {
-        public static readonly string InformationalVersion = typeof(DiagnosticExtensions).GetTypeInfo().Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
-        static string Logger = "Peachpie.Compiler.Diagnostics";
-        static string LoggerType = "Observer";
-        static string Module = "WpDotNet";
+	private static readonly string InformationalVersion = typeof(DiagnosticExtensions).GetTypeInfo().Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+	private static readonly string _logger              = "Peachpie.Compiler.Diagnostics";
+	private static readonly string _loggerType          = "Observer";
+	private static readonly string _module              = "WpDotNet";
 
-        [DebuggerNonUserCode]
-        class Middleware
-        {
-            readonly RequestDelegate _next;
-            readonly IObserver<object> _observer;
+	[DebuggerNonUserCode]
+	private class Middleware
+	{
+		private readonly RequestDelegate   _next;
+		private readonly IObserver<object> _observer;
 
-            public Middleware(RequestDelegate next, IObserver<object> observer)
-            {
-                _next = next;
-                _observer = observer;
+		public Middleware(RequestDelegate next, IObserver<object> observer)
+		{
+			_next     = next;
+			_observer = observer;
 
-                //
-                _observer.OnNext("wpdotnet/started");
-            }
+			_observer.OnNext("wpdotnet/started");
+		}
 
-            [DebuggerNonUserCode]
-            public async Task Invoke(HttpContext context)
-            {
-                try
-                {
-                    await _next.Invoke(context);
-                }
-                catch (Exception ex)
-                {
-                    _observer.OnError(ex);
-                    throw;
-                }
-            }
-        }
+		[DebuggerNonUserCode]
+		public async Task Invoke(HttpContext context)
+		{
+			try
+			{
+				await _next.Invoke(context);
+			}
+			catch (Exception ex)
+			{
+				_observer.OnError(ex);
+				throw;
+			}
+		}
+	}
 
-        static bool TryInitialize(out IObserver<object> observer)
-        {
-            observer = null;
+	private static bool TryInitialize(out IObserver<object> observer)
+	{
+		observer = null;
 
-            try
-            {
-                var ass = Assembly.Load(Logger);
-                if (ass != null)
-                {
-                    var t = ass.GetType(Logger + "." + LoggerType, throwOnError: false);
-                    if (t != null)
-                    {
-                        observer = Activator.CreateInstance(t, InformationalVersion, Module) as IObserver<object>;
-                    }
-                }
-            }
-            catch
-            {
+		try
+		{
+			if (Assembly.Load(_logger) is {} ass)
+			{
+				var t = ass.GetType(_logger + "." + _loggerType, throwOnError: false);
+				if (t != null)
+				{
+					observer = Activator.CreateInstance(t, InformationalVersion, _module) as IObserver<object>;
+				}
+			}
+		}
+		catch
+		{
 
-            }
+		}
 
-            //
-            return observer != null;
-        }
+		return observer != null;
+	}
 
-        public static IApplicationBuilder UseDiagnostic(this IApplicationBuilder app)
-        {
-            return TryInitialize(out var observer)
-                ? app.UseMiddleware<Middleware>(observer)
-                : app;
-        }
-    }
+	public static IApplicationBuilder UseDiagnostic(this IApplicationBuilder app) =>
+		TryInitialize(out var observer)
+			? app.UseMiddleware<Middleware>(observer)
+			: app;
 }

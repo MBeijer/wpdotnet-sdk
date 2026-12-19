@@ -1,7 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net6.0</TargetFrameworks>
-    <!--TargetFrameworks Condition=" '$(MSBuildRuntimeType)'!='Core' ">$(TargetFrameworks);net472</TargetFrameworks-->
+    <TargetFrameworks>net11.0</TargetFrameworks>
     <BuildOutputTargetFolder>build\</BuildOutputTargetFolder>
     <EnableDefaultNoneItems>true</EnableDefaultNoneItems>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -35,6 +34,10 @@
 	
   <!-- generate "Version.props" file with current Sdk version -->
   <Target Name="WriteSdkVersionProps" BeforeTargets="GenerateNuspec;CollectPackageReferences">
+    <PropertyGroup>
+      <_PluginCompilerVersion>$(PeachpieVersion)</_PluginCompilerVersion>
+      <_PluginCompilerVersion Condition="'$(PeachpieForkVersion)' != ''">$(PeachpieForkVersion)</_PluginCompilerVersion>
+    </PropertyGroup>
     <ItemGroup>
       <_VLine Include="&lt;!-- This file has been generated. --&gt;" />
       <_VLine Include="&lt;Project xmlns=&quot;http://schemas.microsoft.com/developer/msbuild/2003&quot;&gt;" />
@@ -42,20 +45,17 @@
       <_VLine Include="  &lt;PropertyGroup&gt;" />
       <!-- <WpDotNetVersion Condition=" '$(WpDotNetVersion)'=='' ">1.0.0</WpDotNetVersion> -->
       <_VLine Include="    &lt;WpDotNetVersion Condition=&quot; '%24(WpDotNetVersion)'=='' &quot;&gt;$(PackageVersion)&lt;/WpDotNetVersion&gt;" />
-      <_VLine Include="    &lt;PeachpieVersion Condition=&quot; '%24(PeachpieVersion)'=='' &quot;&gt;$(PeachpieVersion)&lt;/PeachpieVersion&gt;" />
+      <_VLine Include="    &lt;PeachpieVersion Condition=&quot; '%24(PeachpieVersion)'=='' &quot;&gt;$(_PluginCompilerVersion)&lt;/PeachpieVersion&gt;" />
       <_VLine Include="  &lt;/PropertyGroup&gt;" />
       <_VLine Include="&lt;/Project&gt;" />
     </ItemGroup>
     <WriteLinesToFile File="Sdk/Version.props" Overwrite="true" Lines="@(_VLine)" />
   </Target>
 
-  <ItemGroup Condition="'$(TargetFramework)' != 'net46'">
-    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="15.9.20" ExcludeAssets="Runtime" PrivateAssets="All"  />
-  </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net46'">
-    <PackageReference Include="Microsoft.Build.Framework;
-                               Microsoft.Build;
-                               Microsoft.Build.Utilities.Core" Version="15.9.20" ExcludeAssets="Runtime" PrivateAssets="All" />
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="18.13.1" ExcludeAssets="Runtime" PrivateAssets="all">
+      <IncludeAssets>compile; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>

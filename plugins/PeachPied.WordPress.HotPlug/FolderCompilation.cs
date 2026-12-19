@@ -1,115 +1,109 @@
-﻿using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Emit;
-using Microsoft.CodeAnalysis.Text;
-using Pchp.CodeAnalysis;
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
-using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Emit;
+using Microsoft.CodeAnalysis.Text;
+using Pchp.CodeAnalysis;
 
-namespace PeachPied.WordPress.HotPlug
+namespace PeachPied.WordPress.HotPlug;
+
+class FolderCompilation
 {
-    class FolderCompilation
-    {
-        readonly ConcurrentDictionary<string, PhpSyntaxTree> _parsedtrees = new ConcurrentDictionary<string, PhpSyntaxTree>(StringComparer.InvariantCultureIgnoreCase);
+	private readonly ConcurrentDictionary<string, PhpSyntaxTree> _parsedtrees = new(StringComparer.InvariantCultureIgnoreCase);
 
-        public void InvalidateFile(string filename) => _parsedtrees.TryRemove(filename, out _);
+	public void InvalidateFile(string filename) => _parsedtrees.TryRemove(filename, out _);
 
-        public void InvalidateFiles() => _parsedtrees.Clear();
+	public void InvalidateFiles() => _parsedtrees.Clear();
 
-        public PhpSyntaxTree GetOrAddFile(string filename) => _parsedtrees.GetOrAdd(filename, _fname =>
-        {
-            using var fstream = File.OpenRead(filename);
+	public PhpSyntaxTree GetOrAddFile(string filename) => _parsedtrees.GetOrAdd(filename, _fname =>
+	{
+		using var fstream = File.OpenRead(filename);
 
-            return PhpSyntaxTree.ParseCode(
-                SourceText.From(fstream),
-                new PhpParseOptions(
-                    kind: SourceCodeKind.Regular,
-                    //languageVersion: CoreCompilation.Options.LanguageVersion,
-                    shortOpenTags: false),
-                PhpParseOptions.Default,
-                filename
-            );
-        });
+		return PhpSyntaxTree.ParseCode(
+			SourceText.From(fstream),
+			new(
+				kind: SourceCodeKind.Regular,
+				//languageVersion: CoreCompilation.Options.LanguageVersion,
+				shortOpenTags: false),
+			PhpParseOptions.Default,
+			filename
+		);
+	});
 
-        static bool IsSuccess(ImmutableArray<Diagnostic> diagnostics)
-        {
-            //return diagnostics.All(d => d.Severity != DiagnosticSeverity.Error);
-            foreach (var d in diagnostics)
-            {
-                if (d.Severity == DiagnosticSeverity.Error)
-                {
-                    return false;
-                }
-            }
+	private static bool IsSuccess(ImmutableArray<Diagnostic> diagnostics)
+	{
+		//return diagnostics.All(d => d.Severity != DiagnosticSeverity.Error);
+		foreach (var d in diagnostics)
+		{
+			if (d.Severity == DiagnosticSeverity.Error)
+			{
+				return false;
+			}
+		}
 
-            return true;
-        }
+		return true;
+	}
 
-        public bool Compile(
-            CompilerProvider compiler, string assname, bool debug,
-            IReadOnlyCollection<string> files,
-            out ImmutableArray<Diagnostic> diagnostics,
-            out byte[] rawassembly, out byte[] rawsymbols)
-        {
-            rawassembly = null;
-            rawsymbols = null;
+	public bool Compile(
+		CompilerProvider compiler, string assname, bool debug,
+		IReadOnlyCollection<string> files,
+		out ImmutableArray<Diagnostic> diagnostics,
+		out byte[] rawassembly, out byte[] rawsymbols)
+	{
+		rawassembly = null;
+		rawsymbols  = null;
 
-            var success = true;
-            var trees = files.Select(f => GetOrAddFile(f)).ToList();
+		var success = true;
+		var trees   = files.Select(f => GetOrAddFile(f)).ToList();
 
-            foreach (var x in trees)
-            {
-                success &= IsSuccess(x.Diagnostics);
-            }
+		foreach (var x in trees)
+		{
+			success &= IsSuccess(x.Diagnostics);
+		}
 
-            if (!success)
-            {
-                diagnostics = trees.SelectMany(x => x.Diagnostics).ToImmutableArray();
-                return false;
-            }
+		if (!success)
+		{
+			diagnostics = trees.SelectMany(x => x.Diagnostics).ToImmutableArray();
+			return false;
+		}
 
-            var compilation = compiler.CreateCompilation(assname, trees, debug);
+		var compilation = compiler.CreateCompilation(assname, trees, debug);
 
-            var analysis = compilation.GetDiagnostics();
+		var analysis = compilation.GetDiagnostics();
 
-            if (IsSuccess(analysis))
-            {
-                var peStream = new MemoryStream();
-                var pdbStream = debug ? new MemoryStream() : null;
-                var emitOptions = new EmitOptions();
+		if (IsSuccess(analysis))
+		{
+			var peStream    = new MemoryStream();
+			var pdbStream   = debug ? new MemoryStream() : null;
+			var emitOptions = new EmitOptions();
 
-                if (debug)
-                {
-                    emitOptions = emitOptions.WithDebugInformationFormat(DebugInformationFormat.PortablePdb);
-                }
+			if (debug)
+			{
+				emitOptions = emitOptions.WithDebugInformationFormat(DebugInformationFormat.PortablePdb);
+			}
 
-                var result = compilation.Emit(peStream,
-                    pdbStream: pdbStream,
-                    options: emitOptions);
+			var result = compilation.Emit(peStream,
+			                              pdbStream: pdbStream,
+			                              options: emitOptions);
 
-                diagnostics = result.Diagnostics;
+			diagnostics = result.Diagnostics;
 
-                if (result.Success)
-                {
-                    rawassembly = peStream.ToArray();
-                    rawsymbols = pdbStream?.ToArray();
-                    return true;
-                }
-                else
-                {
-                    return false;
-                }
-            }
-            else
-            {
-                diagnostics = analysis;
-                return false;
-            }
+			if (result.Success)
+			{
+				rawassembly = peStream.ToArray();
+				rawsymbols  = pdbStream?.ToArray();
+				return true;
+			}
 
-        }
-    }
+			return false;
+		}
+
+		diagnostics = analysis;
+		return false;
+
+	}
 }

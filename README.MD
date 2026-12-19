@@ -1,20 +1,66 @@
 <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/20/WordPress_logo.svg/2000px-WordPress_logo.svg.png" width="400" style="display: block;margin-left: auto;margin-right: auto;"/>
 
-**All of WordPress as a .NET Standard assembly, without PHP.**
+# WordPress on .NET 11
 
-  ![.NET Core](https://github.com/iolevel/wpdotnet-sdk/workflows/.NET%20Core/badge.svg)
-  [![NuGet](https://img.shields.io/nuget/v/PeachPied.WordPress.AspNetCore.svg)](https://www.nuget.org/packages/PeachPied.WordPress.AspNetCore/)
-  [![Downloads](https://img.shields.io/nuget/dt/PeachPied.WordPress.AspNetCore.svg)](https://www.nuget.org/packages/PeachPied.WordPress.AspNetCore/)
-  ![Stars](https://img.shields.io/github/stars/iolevel/wpdotnet-sdk?color=brightgreen)
+This fork builds WordPress and the shared Bedrock dependencies into .NET assemblies.
+Each site supplies its own host, plugins, themes and configuration.
 
-Chat with the community on Gitter if you need help:  
-  <a href="https://gitter.im/iolevel/peachpie"><img src="https://badges.gitter.im/iolevel/peachpie.svg"></a>
+## Install from private NuGet
+
+Follow the [PeachPie feed setup](https://github.com/MBeijer/peachpie/blob/dev/README.md#install-this-fork)
+in your site repository. Use the WordPress Jenkins build's `package-version.txt` as
+`SDK_VERSION` in the following command. If the site compiles PHP, pin
+`Peachpie.NET.Sdk` in the site's `global.json` to the **PeachPie** version printed
+by the same job. The two packages have independent versions.
+
+```sh
+dotnet add package PeachPied.WordPress.AspNetCore --version SDK_VERSION
+```
+
+## Building the SDK from source
+
+Use Git, Composer 2 and the .NET 11 SDK. Run these commands from the `dev` checkout. WordPress and the shared Bedrock
+libraries install under `wordpress/`. Each website manages its own plugins
+and themes through its own Composer manifest.
+
+```sh
+git submodule update --init peachpie
+composer install --no-autoloader --ignore-platform-req=php
+dotnet build wpdotnet-sdk.sln -m:1
+```
+
+Keep `--no-autoloader` on SDK installs and updates. PeachPie compiles the
+libraries with WordPress. Generating a second Composer loader in core can
+bind a plugin to a different loader from the one it registers at runtime.
+
+The source build uses the public MSBuild SDK in `global.json` to bootstrap
+the compiler from the pinned PeachPie submodule. The submodule tracks `dev`.
+Commit its updated revision after verifying a compiler upgrade. Run Composer
+normally in the separate site repository so its plugins get an autoloader.
+
+## Jenkins and Renovate
+
+Create a Multibranch Pipeline on the `master` agent label with the root
+`Jenkinsfile`, Git, Bash, Docker Pipeline and the secret text credential
+`EEVULNET_NUGET_TOKEN`. Use a trusted job for publishing. Build the pinned
+[PeachPie commit](peachpie) in Jenkins first so the matching dependencies
+are available on PreagonalNET. Only successful `dev` builds outside pull
+requests and tags push packages. Jenkins archives the version, packages
+and test reports. To reproduce the package build locally after Composer,
+use an empty `artifacts/packages` directory and run
+
+```sh
+bash ci/packages.sh "$(bash ci/version.sh)" "$(bash peachpie/ci/version.sh)"
+```
+
+Enable Renovate for both forks and make sure it reads the configuration
+on `dev`. Each repository updates its own dependencies.
 
 ## How to add WordPress into your ASP.NET Core app
 
-Use WordPress as [ASP.NET Core Middleware](https://docs.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-2.2).
+Use WordPress as [ASP.NET Core Middleware](https://docs.microsoft.com/en-us/aspnet/core/fundamentals/middleware/).
 
-1. Add a package reference to `Peachpied.WordPress.AspNetCore` (Pre-Release)
+1. Add a package reference to `PeachPied.WordPress.AspNetCore` (Pre-Release)
 2. Add WordPress as middleware within your `Configure` startup method:
 
 ```C#
@@ -39,29 +85,22 @@ WordPress on .NET can be configured using the standard [`appsettings.json`](http
 {
   "WordPress": {
     "dbhost":        "localhost",
-    "dbpassword":    "password",
-    "dbuser":        "root",
+
+    "dbuser":        "wordpress",
     "dbname":        "wordpress",
     "dbTablePrefix": "wp_",
     "siteUrl":       "",
     "homeUrl":       "",
-    "SALT": {
-      "AUTH_KEY":         "r(EoMbKEvlg)",
-      "AUTH_SALT":        "q0#AzvJ*[4~B",
-      "LOGGED_IN_KEY":    "!AAienFSridC",
-      "LOGGED_IN_SALT":   "C=(4(8WPMeRu",
-      "NONCE_KEY":        "Z[e37@=y)m.C",
-      "NONCE_SALT":       ";v7Wv/BV)Pz{",
-      "SECURE_AUTH_KEY":  "pc}_Pv52,m=j",
-      "SECURE_AUTH_SALT": "#n]+o^w/%-~M"
-    },
     "constants": {
     }
   }
 }
 ```
 
-To generate your unique set of `SALT`, feel free to use Daniel Llewellyn's tool on https://wpdotnet-salts.azurewebsites.net/.
+Supply `WordPress__DbPassword` through the host's secret provider. Configure unique
+keys and salts per site under `WordPress__Salt`, for example `WordPress__Salt__AuthKey`.
+WordPress stores generated values for missing keys and salts in its database.
+Changing existing keys or salts invalidates active login cookies.
 
 Note: WordPress expects the MySql database to be running, with the database `dbname` (`wordpress` by default) already created. Any of the configuration values can be omitted to use the default value.
 
@@ -86,30 +125,6 @@ public class Startup
 
 The options object is already initialized with default values and with `appsettings.json` configuration.
 
-## Running this repo from the sources:
-
-1. Start mysql, at `localhost:3306`, user `root`, password `password`, created database `wordpress`
-2.
-    - **cmd:** `dotnet run -p app`
-    - **vs:** open solution and start `app` project
-    - **vscode**: open folder and hit `F5`
-
-
-## WordPress on .NET SDK
-
-The solution provides all of WordPress as a .NET standard assembly. Consisting of following projects:
-
-- **app** is a demo project that runs WordPress as a part of ASP.NET Core application.
-- **PeachPied.WordPress** contains the sources of WordPress that are compiled into a single .NET standard assembly (`PeachPied.WordPress.dll`). Together with its content files it is packed into a NuGet package `PeachPied.WordPress`. The project contains additional files:
-  - `wp-dummy.php` declaring dummy classes required but not used by most plugins to be compiled successfully.
-- **PeachPied.WordPress.DotNetBridge** is a "must-use" plugin exposing the WordPress API to .NET.
-- **PeachPied.WordPress.Standard** defines an abstraction layer providing predefined PHP constants, and .NET interfaces that get implemented and called by the **DotNetBridge** plugin.
-- **PeachPied.WordPress.AspNetCore** is an ASP.NET Core request handler that configures the ASP.NET pipeline to pass requests to compiled `WordPress` scripts. The configuration includes response caching, short URL mapping, various .NET enhancements and the settings of the WordPress database.
-
-This project contains the complete source code of WordPress with the additional "must use" WordPress plugin that exposes the PHP API to .NET. The purpose is for this code to be compiled by PeachPie, resulting in the output running purely on Microsoft .NET Core. 
-
-Therefore, if everything works as it should, you will see the standard unchanged WordPress in the same way as you would in the traditional PHP version. The difference is that the compiled website runs on .NET Core in the background. Also this approach allows to take advantage of ASP.NET Core request handling and makes it possible to extend WordPress with C# (i.e. plugins, themes, etc.).
-
 ## Possible Use Cases
 
 - **Improve performance**: compiled code is fast and also optimized by the .NET 'JITter' for your actual system. Additionally, the .NET performance profiler may be used to resolve bottlenecks.
@@ -120,6 +135,5 @@ Therefore, if everything works as it should, you will see the standard unchanged
 
 ## Prerequisites
 
-- .NET Core 3.1 or newer
-- MySQL server
-- Optionally - Visual Studio 2017 or Visual Studio Code using the official Peachpie for VSCode extension available on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=iolevel.peachpie-vscode)
+- .NET 11 SDK and a MySQL server for the application
+- Git and Composer 2 for source builds

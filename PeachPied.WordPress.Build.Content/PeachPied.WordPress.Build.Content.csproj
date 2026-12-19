@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- A site solution references the compiler outside its solution graph.
+         Preserve the explicit Release configuration on that reference. -->
+    <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- A Debug compiler can terminate the entire build on a compiler assertion.
+         Keep the build tool on the Release compiler even for Debug applications. -->
+    <ProjectReference Include="../peachpie/src/Peachpie.CodeAnalysis/Peachpie.CodeAnalysis.csproj"
+                      AdditionalProperties="Configuration=Release;RollForward=Major" />
+    <ProjectReference Include="../peachpie/src/Peachpie.NET.Sdk/Peachpie.NET.Sdk.csproj"
+                      AdditionalProperties="PackageOnlyBuild=false;GeneratePackageOnBuild=false"
+                      PrivateAssets="all" />
+  </ItemGroup>
+</Project>

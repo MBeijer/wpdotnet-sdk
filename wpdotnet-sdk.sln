@@ -5,6 +5,18 @@ VisualStudioVersion = 16.0.29920.165
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution Items", "{6E1CEF7D-93BD-45D8-92AE-CDA550BAB928}"
 	ProjectSection(SolutionItems) = preProject
+		.gitmodules = .gitmodules
+		Jenkinsfile = Jenkinsfile
+		renovate.json = renovate.json
+		ci\packages.sh = ci\packages.sh
+		ci\version.sh = ci\version.sh
+		PeachPied.WordPress.Build.Content\Content.targets = PeachPied.WordPress.Build.Content\Content.targets
+		composer.json = composer.json
+		composer.lock = composer.lock
+		PeachPied.WordPress.Build.Content\SiteContent.targets = PeachPied.WordPress.Build.Content\SiteContent.targets
+		wordpress\wp-config.php = wordpress\wp-config.php
+		wordpress\wp-content\mu-plugins\bedrock-autoloader.php = wordpress\wp-content\mu-plugins\bedrock-autoloader.php
+		PhpRuntime.targets = PhpRuntime.targets
 		Directory.Build.props = Directory.Build.props
 		Directory.Build.targets = Directory.Build.targets
 		global.json = global.json
@@ -12,8 +24,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 		README.MD = README.MD
 		wpdotnet.png = wpdotnet.png
 	EndProjectSection
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "app", "app\app.csproj", "{371840CB-3D6C-43EE-8E73-B74710F4CDE7}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PeachPied.WordPress.Standard", "PeachPied.WordPress.Standard\PeachPied.WordPress.Standard.csproj", "{297E2B76-AB54-4DE5-AFAA-17BDD9D6F1DB}"
 EndProject
@@ -40,16 +50,42 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PeachPied.WordPress.HotPlug
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PeachPied.WordPress.DotNet", "plugins\PeachPied.WordPress.DotNet\PeachPied.WordPress.DotNet.csproj", "{2A32BBFC-BC21-4F13-9578-B5C01AF2851F}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PeachPied.WordPress.Build.Content", "PeachPied.WordPress.Build.Content\PeachPied.WordPress.Build.Content.csproj", "{667D59D6-99C5-4422-9A8B-062838DF3111}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "PeachPie", "PeachPie", "{9DCC963C-B1F2-C4B0-D986-787499692C18}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.CodeAnalysis", "peachpie\src\Peachpie.CodeAnalysis\Peachpie.CodeAnalysis.csproj", "{99E0596F-30C2-4A75-AC7B-33BD5FE183B6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.AspNetCore.Web", "peachpie\src\Peachpie.AspNetCore.Web\Peachpie.AspNetCore.Web.csproj", "{325EF7C9-F48D-42D1-BA17-A56FA8C60928}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.AspNetCore.Mvc", "peachpie\src\Peachpie.AspNetCore.Mvc\Peachpie.AspNetCore.Mvc.csproj", "{290DE2C1-D0FF-47D5-B8A8-F25ABB254B6F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Runtime", "peachpie\src\Peachpie.Runtime\Peachpie.Runtime.csproj", "{BB1A2CFD-4578-4569-B300-2DE930F1102A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library", "peachpie\src\Peachpie.Library\Peachpie.Library.csproj", "{A56204A1-FAF0-4833-B58A-50DDC2CFF441}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library.Scripting", "peachpie\src\Peachpie.Library.Scripting\Peachpie.Library.Scripting.csproj", "{E9BEEAE5-B170-4DB0-BB2D-BDAD1FDF47CD}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library.XmlDom", "peachpie\src\Peachpie.Library.XmlDom\Peachpie.Library.XmlDom.csproj", "{4646F206-04DF-477C-94DD-2E6D70F219C7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library.Network", "peachpie\src\Peachpie.Library.Network\Peachpie.Library.Network.csproj", "{F0F6CAC7-8150-4C2C-AB33-A3E5378A5419}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library.MsSql", "peachpie\src\Peachpie.Library.MsSql\Peachpie.Library.MsSql.csproj", "{0583162A-C45F-4E55-B612-66765C8AED3D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library.MySql", "peachpie\src\Peachpie.Library.MySql\Peachpie.Library.MySql.csproj", "{9681CE35-74C2-4103-9141-B3B7DD4509D1}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Peachpie.Library.PDO", "peachpie\src\PDO\Peachpie.Library.PDO\Peachpie.Library.PDO.csproj", "{3B35B769-5B52-47F1-90CF-9DE9B3866F2F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{371840CB-3D6C-43EE-8E73-B74710F4CDE7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{371840CB-3D6C-43EE-8E73-B74710F4CDE7}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{371840CB-3D6C-43EE-8E73-B74710F4CDE7}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{371840CB-3D6C-43EE-8E73-B74710F4CDE7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{667D59D6-99C5-4422-9A8B-062838DF3111}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{667D59D6-99C5-4422-9A8B-062838DF3111}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{667D59D6-99C5-4422-9A8B-062838DF3111}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{667D59D6-99C5-4422-9A8B-062838DF3111}.Release|Any CPU.Build.0 = Release|Any CPU
 		{297E2B76-AB54-4DE5-AFAA-17BDD9D6F1DB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{297E2B76-AB54-4DE5-AFAA-17BDD9D6F1DB}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{297E2B76-AB54-4DE5-AFAA-17BDD9D6F1DB}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -86,6 +122,50 @@ Global
 		{2A32BBFC-BC21-4F13-9578-B5C01AF2851F}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2A32BBFC-BC21-4F13-9578-B5C01AF2851F}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2A32BBFC-BC21-4F13-9578-B5C01AF2851F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{99E0596F-30C2-4A75-AC7B-33BD5FE183B6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{99E0596F-30C2-4A75-AC7B-33BD5FE183B6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{99E0596F-30C2-4A75-AC7B-33BD5FE183B6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{99E0596F-30C2-4A75-AC7B-33BD5FE183B6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{325EF7C9-F48D-42D1-BA17-A56FA8C60928}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{325EF7C9-F48D-42D1-BA17-A56FA8C60928}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{325EF7C9-F48D-42D1-BA17-A56FA8C60928}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{325EF7C9-F48D-42D1-BA17-A56FA8C60928}.Release|Any CPU.Build.0 = Release|Any CPU
+		{290DE2C1-D0FF-47D5-B8A8-F25ABB254B6F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{290DE2C1-D0FF-47D5-B8A8-F25ABB254B6F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{290DE2C1-D0FF-47D5-B8A8-F25ABB254B6F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{290DE2C1-D0FF-47D5-B8A8-F25ABB254B6F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BB1A2CFD-4578-4569-B300-2DE930F1102A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BB1A2CFD-4578-4569-B300-2DE930F1102A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BB1A2CFD-4578-4569-B300-2DE930F1102A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BB1A2CFD-4578-4569-B300-2DE930F1102A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A56204A1-FAF0-4833-B58A-50DDC2CFF441}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A56204A1-FAF0-4833-B58A-50DDC2CFF441}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A56204A1-FAF0-4833-B58A-50DDC2CFF441}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A56204A1-FAF0-4833-B58A-50DDC2CFF441}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E9BEEAE5-B170-4DB0-BB2D-BDAD1FDF47CD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E9BEEAE5-B170-4DB0-BB2D-BDAD1FDF47CD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E9BEEAE5-B170-4DB0-BB2D-BDAD1FDF47CD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E9BEEAE5-B170-4DB0-BB2D-BDAD1FDF47CD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4646F206-04DF-477C-94DD-2E6D70F219C7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4646F206-04DF-477C-94DD-2E6D70F219C7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4646F206-04DF-477C-94DD-2E6D70F219C7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4646F206-04DF-477C-94DD-2E6D70F219C7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F0F6CAC7-8150-4C2C-AB33-A3E5378A5419}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F0F6CAC7-8150-4C2C-AB33-A3E5378A5419}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F0F6CAC7-8150-4C2C-AB33-A3E5378A5419}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F0F6CAC7-8150-4C2C-AB33-A3E5378A5419}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0583162A-C45F-4E55-B612-66765C8AED3D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0583162A-C45F-4E55-B612-66765C8AED3D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0583162A-C45F-4E55-B612-66765C8AED3D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0583162A-C45F-4E55-B612-66765C8AED3D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9681CE35-74C2-4103-9141-B3B7DD4509D1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9681CE35-74C2-4103-9141-B3B7DD4509D1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9681CE35-74C2-4103-9141-B3B7DD4509D1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9681CE35-74C2-4103-9141-B3B7DD4509D1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3B35B769-5B52-47F1-90CF-9DE9B3866F2F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3B35B769-5B52-47F1-90CF-9DE9B3866F2F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3B35B769-5B52-47F1-90CF-9DE9B3866F2F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3B35B769-5B52-47F1-90CF-9DE9B3866F2F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -96,6 +176,17 @@ Global
 		{60EDA913-F00F-47F5-B30E-026D3F696C07} = {C906C21A-FF54-42AD-BBEA-36B28FBE3A81}
 		{36FC3271-CCD6-4B00-A2DD-9130775E5E5A} = {9804AA94-2F4D-41B9-8C70-0A2337F91C0C}
 		{2A32BBFC-BC21-4F13-9578-B5C01AF2851F} = {9804AA94-2F4D-41B9-8C70-0A2337F91C0C}
+		{99E0596F-30C2-4A75-AC7B-33BD5FE183B6} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{325EF7C9-F48D-42D1-BA17-A56FA8C60928} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{290DE2C1-D0FF-47D5-B8A8-F25ABB254B6F} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{BB1A2CFD-4578-4569-B300-2DE930F1102A} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{A56204A1-FAF0-4833-B58A-50DDC2CFF441} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{E9BEEAE5-B170-4DB0-BB2D-BDAD1FDF47CD} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{4646F206-04DF-477C-94DD-2E6D70F219C7} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{F0F6CAC7-8150-4C2C-AB33-A3E5378A5419} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{0583162A-C45F-4E55-B612-66765C8AED3D} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{9681CE35-74C2-4103-9141-B3B7DD4509D1} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
+		{3B35B769-5B52-47F1-90CF-9DE9B3866F2F} = {9DCC963C-B1F2-C4B0-D986-787499692C18}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {439122F2-5021-44BB-A50B-A3627AD58C09}

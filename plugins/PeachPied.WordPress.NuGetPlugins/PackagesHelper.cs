@@ -1,252 +1,267 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
 using System.Xml.Linq;
 using Newtonsoft.Json;
+using NuGet.Frameworks;
 using NuGet.Packaging.Core;
-using NuGet.Versioning;
 using Pchp.Core;
+using Pchp.Core.Utilities;
+using Peachpied.WordPress.NuGetPlugins.Scheme;
+using PeachPied.WordPress.Standard;
 
-namespace Peachpied.WordPress.NuGetPlugins
+namespace Peachpied.WordPress.NuGetPlugins;
+
+sealed class PackagesHelper
 {
-    sealed class PackagesHelper
-    {
-        /*
-         * Plugins are installed into a bin folder of our choice
-         * Since we frequently change runtime and API itself, plugins for older version are not compatible with newer version and so on:
-         * !! folder with plugins changes with every update !!
-         */
+	/*
+	 * Plugins are installed into a bin folder of our choice
+	 * Since we frequently change runtime and API itself, plugins for older version are not compatible with newer version and so on:
+	 * !! folder with plugins changes with every update !!
+	 */
 
-        public static string InformationalVersion = typeof(WP).GetTypeInfo().Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
+	public static readonly string InformationalVersion = typeof(WP).GetTypeInfo().Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
-        static string PackagesPath
-        {
-            get
-            {
-                var appass = Assembly.GetEntryAssembly();
-                var wpversion = InformationalVersion;
+	// NuGet resolves library and content assets independently for the running host.
+	internal static string GetAssetDirectory(string root)
+	{
+		var target = NuGetFramework.Parse(AppContext.TargetFrameworkName);
+		var folders = Directory.GetDirectories(root)
+			.Select(path => (Path: path, Framework: NuGetFramework.ParseFolder(Path.GetFileName(path))))
+			.Where(folder => !folder.Framework.IsUnsupported)
+			.ToArray();
+		var nearest = new FrameworkReducer().GetNearest(target, folders.Select(folder => folder.Framework));
+		if (nearest == null)
+		{
+			throw new InvalidDataException($"No assets compatible with {target} in {root}.");
+		}
 
-                // TODO: configurable "packages"
+		return folders.First(folder => folder.Framework.Equals(nearest)).Path;
+	}
 
-                return Path.Combine(Path.GetDirectoryName(appass.Location), "packages", wpversion);
-            }
-        }
+	private static string PackagesPath
+	{
+		get
+		{
+			var appass    = Assembly.GetEntryAssembly();
+			var wpversion = InformationalVersion;
 
-        static string PackagesJsonPath => Path.Combine(PackagesPath, "packages.json");
+			// TODO: configurable "packages"
 
-        public static string PluginFileToPluginId(string plugin_file)
-        {
-            // plugin_file is relative to the plugins directory, one of following:
-            // - slug/pluginfile.php
-            // - slug.php
+			return Path.Combine(Path.GetDirectoryName(appass.Location), "packages", wpversion);
+		}
+	}
 
-            var dirname = Path.GetDirectoryName(plugin_file);
-            var slug = string.IsNullOrEmpty(dirname) ? Path.GetFileName(plugin_file) : dirname;
+	private static string PackagesJsonPath => Path.Combine(PackagesPath, "packages.json");
 
-            return slug;
-        }
+	public static string PluginFileToPluginId(string plugin_file)
+	{
+		// plugin_file is relative to the plugins directory, one of following:
+		// - slug/pluginfile.php
+		// - slug.php
 
-        static Scheme.Packages GetPackagesJson()
-        {
-            var path = PackagesJsonPath;
-            var json = File.Exists(path)
-                ? JsonConvert.DeserializeObject<Scheme.Packages>(File.ReadAllText(PackagesJsonPath))
-                : new Scheme.Packages();
+		var dirname = Path.GetDirectoryName(plugin_file);
+		var slug    = string.IsNullOrEmpty(dirname) ? Path.GetFileName(plugin_file) : dirname;
 
-            if (json.installed == null)
-            {
-                json.installed = Array.Empty<Scheme.InstalledPackage>();
-            }
+		return slug;
+	}
 
-            return json;
-        }
+	private static Packages GetPackagesJson()
+	{
+		var path = PackagesJsonPath;
+		var json = File.Exists(path)
+			? JsonConvert.DeserializeObject<Packages>(File.ReadAllText(PackagesJsonPath))
+			: new();
 
-        static void SavePackagesJson(Scheme.Packages json)
-        {
-            Directory.CreateDirectory(PackagesPath);
-            File.WriteAllText(PackagesJsonPath, JsonConvert.SerializeObject(json));
-        }
+		if (json.installed == null)
+		{
+			json.installed = Array.Empty<InstalledPackage>();
+		}
 
-        static Scheme.Packages UpdatePackagesJson(Action<Scheme.Packages> action)
-        {
-            var json = GetPackagesJson();
-            action(json);
-            SavePackagesJson(json);
+		return json;
+	}
 
-            return json;
-        }
+	private static void SavePackagesJson(Packages json)
+	{
+		Directory.CreateDirectory(PackagesPath);
+		File.WriteAllText(PackagesJsonPath, JsonConvert.SerializeObject(json));
+	}
 
-        public void LoadPackages()
-        {
-            var packages = GetPackagesJson();
-            foreach (var p in packages.installed)
-            {
-                var packageroot = Path.Combine(PackagesPath, p.pluginId);
+	private static Packages UpdatePackagesJson(Action<Packages> action)
+	{
+		var json = GetPackagesJson();
+		action(json);
+		SavePackagesJson(json);
 
-                if (!Directory.Exists(packageroot)) continue;
+		return json;
+	}
 
-                // load plugin:
-                if (p.active)
-                {
-                    LoadPackage(p);
-                }
+	public void LoadPackages()
+	{
+		var packages = GetPackagesJson();
+		foreach (var p in packages.installed)
+		{
+			var packageroot = Path.Combine(PackagesPath, p.pluginId);
 
-                // delete old versions:
-                foreach (var d in Directory.GetDirectories(packageroot))
-                {
-                    if (Path.GetFileName(d) != p.version)
-                    {
-                        try { Directory.Delete(d, true); } catch { }
-                    }
-                }
-            }
-        }
+			if (!Directory.Exists(packageroot)) continue;
 
-        internal bool LoadPackage(string packageId)
-        {
-            var package = GetPackagesJson().installed.FirstOrDefault(p => p.pluginId == packageId);
+			// load plugin:
+			if (p.active)
+			{
+				LoadPackage(p);
+			}
 
-            return LoadPackage(package);
-        }
+			// delete old versions:
+			foreach (var d in Directory.GetDirectories(packageroot))
+			{
+				if (Path.GetFileName(d) != p.version)
+				{
+					try { Directory.Delete(d, true); } catch { }
+				}
+			}
+		}
+	}
 
-        internal bool LoadPackage(Scheme.InstalledPackage package)
-        {
-            bool loaded = false;
+	internal bool LoadPackage(string packageId)
+	{
+		var package = GetPackagesJson().installed.FirstOrDefault(p => p.pluginId == packageId);
 
-            if (package != null)
-            {
-                var packagepath = Path.Combine(PackagesPath, package.pluginId, package.version);
+		return LoadPackage(package);
+	}
 
-                if (Directory.Exists(packagepath))
-                {
-                    foreach (var fname in Directory.GetFiles(packagepath, "*.dll"))
-                    {
-                        try
-                        {
-                            var ass = Assembly.LoadFrom(fname);
-                            foreach (var refass in ass.GetReferencedAssemblies())
-                            {
-                                if (refass.Name == "PeachPied.WordPress.Standard" && refass.Version != typeof(PeachPied.WordPress.Standard.WpApp).Assembly.GetName().Version)
-                                {
-                                    throw new FileLoadException($"The plugin '{package.pluginId}' is built for a different WpDotNet SDK version and won't be loaded.");
-                                }
-                            }
+	internal bool LoadPackage(InstalledPackage package)
+	{
+		var loaded = false;
 
-                            Context.AddScriptReference(ass);
-                            loaded = true;
-                        }
-                        catch
-                        {
-                            // TOOD: log
-                        }
-                    }
-                }
-            }
+		if (package != null)
+		{
+			var packagepath = Path.Combine(PackagesPath, package.pluginId, package.version);
 
-            return loaded;
-        }
+			if (Directory.Exists(packagepath))
+			{
+				foreach (var fname in Directory.GetFiles(packagepath, "*.dll"))
+				{
+					try
+					{
+						var ass = Assembly.LoadFrom(fname);
+						foreach (var refass in ass.GetReferencedAssemblies())
+						{
+							if (refass.Name == "PeachPied.WordPress.Standard" && refass.Version != typeof(WpApp).Assembly.GetName().Version)
+							{
+								throw new FileLoadException($"The plugin '{package.pluginId}' is built for a different WpDotNet SDK version and won't be loaded.");
+							}
+						}
 
-        public void ActivatePackage(string packageId)
-        {
-            var json = UpdatePackagesJson(_json => _json.SetActivate(packageId, true));
-            var package = json.installed.FirstOrDefault(p => p.pluginId == packageId);
+						Context.AddScriptReference(ass);
+						loaded = true;
+					}
+					catch
+					{
+						// TOOD: log
+					}
+				}
+			}
+		}
 
-            LoadPackage(package);
-        }
+		return loaded;
+	}
 
-        public void DeactivatePackage(string packageId)
-        {
-            UpdatePackagesJson(json => json.SetActivate(packageId, false));
+	public void ActivatePackage(string packageId)
+	{
+		var json    = UpdatePackagesJson(_json => _json.SetActivate(packageId, true));
+		var package = json.installed.FirstOrDefault(p => p.pluginId == packageId);
 
-            // deactivate loaded scripts
-            if (Context.TryGetScriptsInDirectory("", Pchp.Core.Utilities.CurrentPlatform.NormalizeSlashes("wp-content/plugins/" + packageId), out var scripts))
-            {
-                foreach (var s in scripts)
-                {
-                    Context.DeclareScript(s.Path, new Context.MainDelegate((_ctx, _locals, _this, _self) => PhpValue.False)); // TODO: throw?
-                }
-            }
-        }
+		LoadPackage(package);
+	}
 
-        /// <summary>
-        /// Installs the (unzipped) nuget package into <see cref="PackagesPath"/> directory.
-        /// </summary>
-        /// <param name="nugetContentPath">Content of the unzipped nuget.</param>
-        /// <param name="nuspecreader">Outputs nuspec file.</param>
-        /// <returns>Whether the installation was successful.</returns>
-        public Scheme.InstalledPackage InstallPackage(string nugetContentPath, out INuspecCoreReader nuspecreader)
-        {
-            var nuspecs = Directory.GetFiles(nugetContentPath, "*.nuspec");
-            if (nuspecs.Length == 1)
-            {
-                var nuspec = new NuspecCoreReader(XDocument.Load(nuspecs[0]));
+	public void DeactivatePackage(string packageId)
+	{
+		UpdatePackagesJson(json => json.SetActivate(packageId, false));
 
-                // TODO: restore dependencies
+		// deactivate loaded scripts
+		if (Context.TryGetScriptsInDirectory("", CurrentPlatform.NormalizeSlashes("wp-content/plugins/" + packageId), out var scripts))
+		{
+			foreach (var s in scripts)
+			{
+				Context.DeclareScript(s.Path, (_ctx, _locals, _this, _self) => PhpValue.False); // TODO: throw?
+			}
+		}
+	}
 
-                // copy lib to packages
-                var dllsource = Path.Combine(nugetContentPath, "lib/netstandard2.1");
-                var dlltarget = Path.GetFullPath(Path.Combine(PackagesPath, nuspec.GetId(), nuspec.GetVersion().ToNormalizedString()));
+	/// <summary>
+	/// Installs the (unzipped) nuget package into <see cref="PackagesPath"/> directory.
+	/// </summary>
+	/// <param name="nugetContentPath">Content of the unzipped nuget.</param>
+	/// <param name="nuspecreader">Outputs nuspec file.</param>
+	/// <returns>Whether the installation was successful.</returns>
+	public InstalledPackage InstallPackage(string nugetContentPath, out INuspecCoreReader nuspecreader)
+	{
+		var nuspecs = Directory.GetFiles(nugetContentPath, "*.nuspec");
+		if (nuspecs.Length == 1)
+		{
+			var nuspec = new NuspecCoreReader(XDocument.Load(nuspecs[0]));
 
-                Directory.CreateDirectory(dlltarget);
+			// TODO: restore dependencies
 
-                foreach (var fpath in Directory.GetFiles(dllsource))
-                {
-                    var filetarget = Path.Combine(dlltarget, Path.GetFileName(fpath));
-                    if (!File.Exists(filetarget))
-                    {
-                        File.Move(fpath, filetarget);
-                    }
-                }
+			// copy lib to packages
+			var dllsource = GetAssetDirectory(Path.Combine(nugetContentPath, "lib"));
+			var dlltarget = Path.GetFullPath(Path.Combine(PackagesPath, nuspec.GetId(), nuspec.GetVersion().ToNormalizedString()));
 
-                // TODO: try to delete old versions of the package
+			Directory.CreateDirectory(dlltarget);
 
-                //
-                var package = new Scheme.InstalledPackage
-                {
-                    pluginId = nuspec.GetId(),
-                    version = nuspec.GetVersion().ToNormalizedString(),
-                    active = false
-                };
+			foreach (var fpath in Directory.GetFiles(dllsource))
+			{
+				var filetarget = Path.Combine(dlltarget, Path.GetFileName(fpath));
+				if (!File.Exists(filetarget))
+				{
+					File.Move(fpath, filetarget);
+				}
+			}
 
-                // add packageId to packages.json
-                UpdatePackagesJson(json =>
-                {
-                    json.Add(package);
-                });
+			// TODO: try to delete old versions of the package
 
-                //
-                nuspecreader = nuspec;
-                return package;
-            }
-            else
-            {
-                nuspecreader = null;
-                return null;
-            }
-        }
+			//
+			var package = new InstalledPackage
+			{
+				pluginId = nuspec.GetId(),
+				version  = nuspec.GetVersion().ToNormalizedString(),
+				active   = false
+			};
 
-        public void UninstallPackage(string packageId)
-        {
-            UpdatePackagesJson(json => json.Remove(packageId));
+			// add packageId to packages.json
+			UpdatePackagesJson(json =>
+			{
+				json.Add(package);
+			});
 
-            // remove packageId from packages.json
-            DeactivatePackage(packageId);
+			//
+			nuspecreader = nuspec;
+			return package;
+		}
 
-            // delete versions:
-            var packagePath = Path.Combine(PackagesPath, packageId);
-            if (Directory.Exists(packagePath))
-            {
-                // delete dir packages/slug/
-                foreach (var vdir in Directory.GetDirectories(packagePath))
-                {
-                    try { Directory.Delete(vdir, true); } catch { }
-                }
+		nuspecreader = null;
+		return null;
+	}
 
-                try { Directory.Delete(packagePath, true); } catch { }
-            }
-        }
-    }
+	public void UninstallPackage(string packageId)
+	{
+		UpdatePackagesJson(json => json.Remove(packageId));
+
+		// remove packageId from packages.json
+		DeactivatePackage(packageId);
+
+		// delete versions:
+		var packagePath = Path.Combine(PackagesPath, packageId);
+		if (Directory.Exists(packagePath))
+		{
+			// delete dir packages/slug/
+			foreach (var vdir in Directory.GetDirectories(packagePath))
+			{
+				try { Directory.Delete(vdir, true); } catch { }
+			}
+
+			try { Directory.Delete(packagePath, true); } catch { }
+		}
+	}
 }

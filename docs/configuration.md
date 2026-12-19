@@ -22,12 +22,16 @@ The `{Environment}` value is controlled using the process's environment variable
 {
   "WordPress": {
     "dbhost": "localhost",
-    "dbpassword": "password",
-    "dbuser": "root",
-    "dbname": "wordpress",
+
+    "dbuser": "wordpress",
+    "dbname": "wordpress"
   }
 }
 ```
+
+Supply the database password through `WordPress__DbPassword` or another secret provider.
+Set site-specific authentication keys and salts under `WordPress:Salt` to preserve existing login cookies.
+WordPress generates and persists missing values in the site database.
 
 The configuration is placed in the section `"WordPress": { ... }`. This allows to set the following options:
 
@@ -43,11 +47,11 @@ The configuration is placed in the section `"WordPress": { ... }`. This allows t
 | *Constants* | Object with name-values allowing to define additional runtime constants. |
 | *LegacyPluginAssemblies* | an array of assembly name values; each assembly represents a compiled PHP plugin, theme, or `wp-content` in general. This option will become deprecated as it won't be needed anymore, but for now it is needed to be specified. |
 | *Multisite* | Multisite configuration. See below. |
-| *EnableResponseCaching* | Whether to use built-in in-memory response caching. Enable by default. |
+| *PostCacheDurations* | Optional map of post types to maximum lifetimes for public singular queries. Empty by default. |
 
 > Note, since the setting files are hierarchical, the best practice is to set the common options in *appsettings.json*, and an environment-specific options in *appsettings.`{Environment}`.json*. This allows to maintain multiple environments, i.e. a different database connection for different host providers, staging, and development environments, at once.
 
-## Programically
+## Programmatic configuration
 
 Specifying options in your startup method to programically control the application settings.
 
@@ -68,11 +72,24 @@ public partial class Startup
 }
 ```
 
-## Response Cache
+## Post query caching
 
-The application enables fast in-memory response caching by default. The cache bypasses all the GET and HEAD requests for non-logged-in users, and gets automatically cleaned when a post or a page is updated or added.
+WordPress renders each response. To share raw post data between requests, set a lifetime per post type in the site's `appsettings.json`.
 
-To disable the response caching, i.e. for development purposes, set the option `"EnableResponseCaching"` to `false`.
+```json
+{
+  "WordPress": {
+    "PostCacheDurations": {
+      "page": "00:15:00",
+      "post": "00:05:00"
+    }
+  }
+}
+```
+
+Omit a type or set its duration to `00:00:00` to leave it uncached. Only single published records without a password qualify. Queries for archives, previews and feeds bypass the cache, as do authenticated requests and requests with cookies or query strings. The cache holds scalar fields and pagination totals. Each hit creates a fresh WordPress object for the current request. WordPress still runs its result filters, permission checks and templates.
+
+The SDK resolves `IWordPressPostQuery` from the HTTP request scope. Its decorator observes `posts_pre_query` and `posts_results`, leaving WordPress in charge of reading the database on a miss. Post, taxonomy, comment, theme and plugin changes invalidate entries in this application instance. Direct database writes and changes handled by other processes cannot trigger local hooks. Use short lifetimes or leave caching disabled in those environments.
 
 ## Azure's MySQL In App
 
@@ -114,7 +131,8 @@ Multisite support can be allowed by the configuration below. It is equal to `def
   "WordPress": {
   	"Multisite": {
   		"Allow": true
-  	}
+    }
+  }
 }
 ```
 
@@ -133,7 +151,8 @@ After the settings on the client side, WordPress shows you constants that have t
   		"PathCurrentSite": "/",
   		"SiteIDCurrentSite": 1,
   		"BlogIDCurrentSite": 1
-  	}
+    }
+  }
 }
 ```
 Mapping the original constant names to .NET equivalents should be obvious except `Enable`, which represents the `MULTISITE` constant.

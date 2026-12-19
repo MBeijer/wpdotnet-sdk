@@ -1,24 +1,20 @@
-# ASP.NET Core
-# Build and test ASP.NET Core projects targeting .NET Core.
-# Add steps that run tests, create a NuGet package, deploy, and more:
-# https://docs.microsoft.com/azure/devops/pipelines/languages/dotnet-core
-
 trigger:
-- master
+- dev
 
 pool:
   vmImage: 'ubuntu-latest'
 
-variables:
-  buildConfiguration: 'Release'
-
 steps:
+- checkout: self
+  submodules: true
 - task: UseDotNet@2
   inputs:
     packageType: 'sdk'
-    version: '9.x'
-- script: dotnet build -c $(buildConfiguration) -p:Version=$(version),VersionSuffix=$(versionsuffix)
-  displayName: 'dotnet build $(buildConfiguration)'
+    version: '11.0.x'
+- script: composer install --no-autoloader --ignore-platform-req=php --no-interaction --prefer-dist
+  displayName: 'Install WordPress and Bedrock'
+- bash: bash ci/packages.sh "$(bash ci/version.sh)" "$(bash peachpie/ci/version.sh)"
+  displayName: 'Build, test and pack the SDK'
 - task: PublishBuildArtifacts@1
   inputs:
     PathtoPublish: 'artifacts'

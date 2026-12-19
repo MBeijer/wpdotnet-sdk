@@ -1,0 +1,78 @@
+<Project>
+  <!-- Imported by the shared .NET build, outside the PHP projects. -->
+  <PropertyGroup>
+    <_ContentTools>$(MSBuildThisFileDirectory)bin/$(Configuration)/net11.0</_ContentTools>
+    <_ContentCompiler>$(_ContentTools)/PeachPied.WordPress.Build.Content.dll</_ContentCompiler>
+    <_ContentWork>$(MSBuildThisFileDirectory)obj/$(Configuration)/$(MSBuildProjectName)</_ContentWork>
+  </PropertyGroup>
+  <!-- Core goes directly to the SDK compiler. Keep every input, including
+       integrations whose base classes are only needed on specific paths. -->
+  <PropertyGroup Condition="'$(_CompileWordPressCore)' == 'true'">
+    <DeferMissingBases>true</DeferMissingBases>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_CompileWordPressCore)' == 'true'">
+    <!-- WordPress discovers top-level must-use plugins on disk, even when precompiled. -->
+    <Content Include="wp-content/mu-plugins/*.php" Exclude="@(Content)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest">
+      <Link>wordpress/%(Identity)</Link>
+      <PackagePath>contentFiles/any/$(TargetFramework)/wordpress/%(Identity)</PackagePath>
+      <PackageCopyToOutput>true</PackageCopyToOutput>
+    </Content>
+  </ItemGroup>
+
+  <!-- A project targeting the whole content root contains independently
+       installed plugins and themes. Preserve their WordPress-relative paths. -->
+  <PropertyGroup Condition="'$(WpContentTarget)' == '../'">
+    <_BuildContentModules>true</_BuildContentModules>
+    <_ContentRoot>$([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))</_ContentRoot>
+    <PhpBasePath>$(_ContentRoot)</PhpBasePath>
+    <!-- The PHP base is one level above the MSBuild project. Keep the
+         compiler and MSBuild working with the same intermediate directory. -->
+    <IntermediateOutputPath>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)'))</IntermediateOutputPath>
+    <!-- The bootstrap assembly has no XML documentation to publish. -->
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DocumentationFile />
+    <IsPackable>false</IsPackable>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_BuildContentModules)' == 'true'">
+    <Compile Remove="@(Compile)" />
+    <Content Remove="@(Content)" />
+    <Content Include="plugins/**;themes/**;mu-plugins/**"
+             Exclude="**/test/**;**/tests/**;**/.git/**;**/node_modules/**"
+             CopyToOutputDirectory="PreserveNewest">
+      <Link>wordpress/wp-content/%(Identity)</Link>
+    </Content>
+    <Compile Include="@(Content->WithMetadataValue('Extension', '.php'))" />
+    <Compile Include="$(_ContentRoot)/wp-config.php" Condition="Exists('$(_ContentRoot)/wp-config.php')" />
+  </ItemGroup>
+
+  <Target Name="ResolveWordPressSources" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup Condition="'$(_BuildContentModules)' == 'true'">
+      <PhpRelativePath></PhpRelativePath>
+    </PropertyGroup>
+    <MakeDir Directories="$(_ContentWork)" />
+    <WriteLinesToFile File="$(_ContentWork)/sources.txt" Lines="@(Compile->'%(FullPath)')" Overwrite="true" />
+    <WriteLinesToFile Condition="'$(_BuildContentModules)' == 'true'" File="$(_ContentWork)/references.txt" Lines="@(ReferencePath->'%(FullPath)')" Overwrite="true" />
+    <Exec Condition="'$(_BuildContentModules)' == 'true'" Command="dotnet &quot;$(_ContentCompiler)&quot; &quot;$(_ContentRoot)&quot; &quot;$(_ContentWork)&quot;" />
+    <ItemGroup Condition="'$(_BuildContentModules)' == 'true'">
+      <Compile Remove="@(Compile)" />
+    </ItemGroup>
+    <ReadLinesFromFile Condition="'$(_BuildContentModules)' == 'true'" File="$(_ContentWork)/compile.txt">
+      <Output TaskParameter="Lines" ItemName="Compile" />
+    </ReadLinesFromFile>
+  </Target>
+
+  <Target Name="IncludeWordPressModules" Condition="'$(_BuildContentModules)' == 'true' and Exists('$(_ContentWork)/modules.txt')"
+          BeforeTargets="GetCopyToPublishDirectoryItems;_GetCopyToOutputDirectoryItemsFromThisProject">
+    <ReadLinesFromFile File="$(_ContentWork)/modules.txt">
+      <Output TaskParameter="Lines" ItemName="_WordPressModules" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <_WordPressModules Include="modules.txt" />
+      <ContentWithTargetPath Include="$(_ContentWork)/%(_WordPressModules.Identity)"
+                             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+                             TargetPath="WordPress.Modules/%(_WordPressModules.Identity)" />
+    </ItemGroup>
+  </Target>
+</Project>

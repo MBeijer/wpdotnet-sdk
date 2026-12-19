@@ -1,260 +1,257 @@
-﻿using Pchp.Core;
-using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Composition;
+﻿using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
-using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Tasks;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Web;
+using Pchp.Core;
 
-namespace PeachPied.WordPress.Standard.Internal
+namespace PeachPied.WordPress.Standard.Internal;
+
+sealed class WordPressOverridesPlugin : IWpPlugin
 {
-    sealed class WordPressOverridesPlugin : IWpPlugin
-    {
-        #region Registration Validation
+	#region Registration Validation
 
-        struct ValidationData
-        {
-            /// <summary>
-            /// Object sent from the validate-user api.
-            /// </summary>
-            sealed class ValidationResponse
-            {
-                /// <summary>
-                /// The user ID.
-                /// </summary>
-                public int customer { get; set; }
+	private struct ValidationData
+	{
+		/// <summary>
+		/// Object sent from the validate-user api.
+		/// </summary>
+		private sealed class ValidationResponse
+		{
+			/// <summary>
+			/// The user ID.
+			/// </summary>
+			public int customer { get; set; }
 
-                /// <summary>
-                /// The registration email.
-                /// </summary>
-                public string email { get; set; }
+			/// <summary>
+			/// The registration email.
+			/// </summary>
+			public string email { get; set; }
 
-                /// <summary>
-                /// The subscription expiration date.s
-                /// </summary>
-                public DateTime expiration { get; set; }
+			/// <summary>
+			/// The subscription expiration date.s
+			/// </summary>
+			public DateTime expiration { get; set; }
 
-                /// <summary>
-                /// The verification signature for "data".
-                /// </summary>
-                public byte[] signature { get; set; }
-            }
+			/// <summary>
+			/// The verification signature for "data".
+			/// </summary>
+			public byte[] signature { get; set; }
+		}
 
-            public DateTime Expiration;
+		public DateTime Expiration;
 
-            public byte[] Signature;
+		public byte[] Signature;
 
-            public string Key; // original license key or email, used for automatic validation after expiration
+		public string Key; // original license key or email, used for automatic validation after expiration
 
-            public static ValidationData FromJson(string response, string key)
-            {
-                if (string.IsNullOrEmpty(response) || string.IsNullOrEmpty(key))
-                {
-                    throw new ArgumentException();
-                }
+		public static ValidationData FromJson(string response, string key)
+		{
+			if (string.IsNullOrEmpty(response) || string.IsNullOrEmpty(key))
+			{
+				throw new ArgumentException();
+			}
 
-                var value = JsonSerializer.Deserialize<ValidationResponse>(response);
+			var value = JsonSerializer.Deserialize<ValidationResponse>(response);
 
-                return new ValidationData
-                {
-                    Expiration = value.expiration,
-                    Signature = value.signature,
-                    Key = key,
-                };
-            }
+			return new()
+			{
+				Expiration = value.expiration,
+				Signature  = value.signature,
+				Key        = key,
+			};
+		}
 
-            public static ValidationData FromArray(PhpArray array)
-            {
-                if (array == null)
-                {
-                    throw new ArgumentNullException();
-                }
+		public static ValidationData FromArray(PhpArray array)
+		{
+			if (array == null)
+			{
+				throw new ArgumentNullException();
+			}
 
-                return new ValidationData
-                {
-                    Expiration = DateTime.ParseExact(array[nameof(Expiration)].ToString(), "d", DateTimeFormatInfo.InvariantInfo),
-                    Signature = JsonSerializer.Deserialize<byte[]>(array[nameof(Signature)].ToString()),
-                    Key = array[nameof(Key)].ToString(),
-                };
-            }
+			return new()
+			{
+				Expiration = DateTime.ParseExact(array[nameof(Expiration)].ToString(), "d", DateTimeFormatInfo.InvariantInfo),
+				Signature  = JsonSerializer.Deserialize<byte[]>(array[nameof(Signature)].ToString()),
+				Key        = array[nameof(Key)].ToString(),
+			};
+		}
 
-            byte[] ConstructDataString(Uri uri) => Encoding.ASCII.GetBytes($"{uri.Host}@{Expiration.ToString("d", DateTimeFormatInfo.InvariantInfo)}");
+		private byte[] ConstructDataString(Uri uri) => Encoding.ASCII.GetBytes($"{uri.Host}@{Expiration.ToString("d", DateTimeFormatInfo.InvariantInfo)}");
 
-            /// <summary>
-            /// Verifies the given validation footprint matches current date and domain.
-            /// </summary>
-            public bool Verify(Uri uri) =>
-                uri != null &&
-                Signature != null &&
-                Expiration > DateTime.UtcNow &&
-                Keys.VerifyData(ConstructDataString(uri), Signature);
+		/// <summary>
+		/// Verifies the given validation footprint matches current date and domain.
+		/// </summary>
+		public bool Verify(Uri uri) =>
+			uri != null &&
+			Signature != null &&
+			Expiration > DateTime.UtcNow &&
+			Keys.VerifyData(ConstructDataString(uri), Signature);
 
-            /// <summary>Gets data as PHP array.</summary>
-            public PhpArray ToArray()
-            {
-                return new PhpArray(2)
-                {
-                    { nameof(Expiration), Expiration.ToString("d", DateTimeFormatInfo.InvariantInfo) },
-                    { nameof(Signature), JsonSerializer.Serialize(Signature) },
-                    { nameof(Key), Key },
-                };
-            }
-        }
+		/// <summary>Gets data as PHP array.</summary>
+		public PhpArray ToArray()
+		{
+			return new(2)
+			{
+				{ nameof(Expiration), Expiration.ToString("d", DateTimeFormatInfo.InvariantInfo) },
+				{ nameof(Signature), JsonSerializer.Serialize(Signature) },
+				{ nameof(Key), Key },
+			};
+		}
+	}
 
-        /// <summary>
-        /// Gets value indicating the user is properly registered with an active license.
-        /// </summary>
-        bool IsRegistered => _isRegistered.GetValueOrDefault();
+	/// <summary>
+	/// Gets value indicating the user is properly registered with an active license.
+	/// </summary>
+	private bool IsRegistered => _isRegistered.GetValueOrDefault();
 
-        bool? _isRegistered; // cached value indicating the registration was resolved
+	private bool? _isRegistered; // cached value indicating the registration was resolved
 
-        /// <summary>
-        /// API for user validation.
-        /// </summary>
-        static string ValidateUrl => "https://apps.peachpie.io/api/ajax/validate-user?key={0}&domain={1}";
+	/// <summary>
+	/// API for user validation.
+	/// </summary>
+	private static string ValidateUrl => "https://apps.peachpie.io/api/ajax/validate-user?key={0}&domain={1}";
 
-        void AdminNotice(WpApp app, string message, bool success)
-        {
-            app.OnAdminInit(() =>
-            {
-                app.AdminNotices(() => $@"<div class='notice notice-{(success ? "success" : "warning")} is-dismissible' style='background:url({LogoUrl}) no-repeat 4px 4px;background-size:2.4em 2.4em;'>
-    <p style='margin-left:3em;'><b>WpDotNet:</b> {System.Web.HttpUtility.HtmlEncode(message)}</p>
+	private void AdminNotice(WpApp app, string message, bool success)
+	{
+		app.OnAdminInit(() =>
+		{
+			app.AdminNotices(() => $@"<div class='notice notice-{(success ? "success" : "warning")} is-dismissible' style='background:url({LogoUrl}) no-repeat 4px 4px;background-size:2.4em 2.4em;'>
+    <p style='margin-left:3em;'><b>WpDotNet:</b> {HttpUtility.HtmlEncode(message)}</p>
 </div>");
-            });
-        }
+		});
+	}
 
-        bool TryRegisterUser(WpApp app)
-        {
-            string key = null;
+	private bool TryRegisterUser(WpApp app)
+	{
+		string key = null;
 
-            if (app.Context.Post.TryGetValue(RegisterKeyName, out var keyvalue))
-            {
-                key = keyvalue.AsString();
-            }
-            else if (app.GetOption(RegisterKeyName).IsPhpArray(out var dataarray))
-            {
-                try
-                {
-                    var uri = new Uri(app.GetSiteUrl(), UriKind.Absolute);
-                    var data = ValidationData.FromArray(dataarray);
-                    if (data.Verify(uri))
-                    {
-                        _isRegistered = true;
-                        AdminNotice(app, $"License is valid until {data.Expiration:d}.", success: true);
-                        return true;
-                    }
-                    else if (data.Expiration <= DateTime.UtcNow && data.Key != null)
-                    {
-                        // AdminNotice(app, $"License has expired at {data.Expiration.ToString("d")}.", success: false);
+		if (app.Context.Post.TryGetValue(RegisterKeyName, out var keyvalue))
+		{
+			key = keyvalue.AsString();
+		}
+		else if (app.GetOption(RegisterKeyName).IsPhpArray(out var dataarray))
+		{
+			try
+			{
+				var uri  = new Uri(app.GetSiteUrl(), UriKind.Absolute);
+				var data = ValidationData.FromArray(dataarray);
+				if (data.Verify(uri))
+				{
+					_isRegistered = true;
+					AdminNotice(app, $"License is valid until {data.Expiration:d}.", success: true);
+					return true;
+				}
 
-                        // try to update the registration automatically
-                        key = data.Key;
-                    }
-                }
-                catch
-                {
-                    // ignore invalid data
-                    AdminNotice(app, $"Invalid license data. Please register again.", success: false);
-                }
+				if (data.Expiration <= DateTime.UtcNow && data.Key != null)
+				{
+					// AdminNotice(app, $"License has expired at {data.Expiration.ToString("d")}.", success: false);
 
-                _isRegistered = false; // do not try to verify again
-            }
+					// try to update the registration automatically
+					key = data.Key;
+				}
+			}
+			catch
+			{
+				// ignore invalid data
+				AdminNotice(app, "Invalid license data. Please register again.", success: false);
+			}
 
-            // request user validation:
+			_isRegistered = false; // do not try to verify again
+		}
 
-            if (key != null)
-            {
-                var siteurl = app.GetSiteUrl();
-                var uri = new Uri(siteurl, UriKind.Absolute);
-                if (TryRequestUserValidation(key, siteurl, out var data))
-                {
-                    app.UpdateOption(RegisterKeyName, data.ToArray());
+		// request user validation:
 
-                    if (data.Verify(uri))
-                    {
-                        _isRegistered = true;
-                        AdminNotice(app, $"Registration suceeded. Thank you! License is valid until {data.Expiration:d}, then it will be renewed automatically.", success: true);
-                        return true;
-                    }
-                    else
-                    {
-                        AdminNotice(app, $"License has been verified, although it is no valid. Expiration date is {data.Expiration:d}.", success: false);
-                    }
-                }
-                else
-                {
-                    AdminNotice(app, $"Invalid license '{key}'. Domain '{uri.Host}' has not been registered.", success: false);
-                }
-            }
+		if (key != null)
+		{
+			var siteurl = app.GetSiteUrl();
+			var uri     = new Uri(siteurl, UriKind.Absolute);
+			if (TryRequestUserValidation(key, siteurl, out var data))
+			{
+				app.UpdateOption(RegisterKeyName, data.ToArray());
 
-            return false;
-        }
+				if (data.Verify(uri))
+				{
+					_isRegistered = true;
+					AdminNotice(app, $"Registration suceeded. Thank you! License is valid until {data.Expiration:d}, then it will be renewed automatically.", success: true);
+					return true;
+				}
 
-        /// <summary>
-        /// Requests the <see cref="ValidateUrl"/> and updates user registration.
-        /// </summary>
-        /// <param name="key">Given license key or email of the subscription.</param>
-        /// <param name="url">Current website URL.</param>
-        /// <param name="data">Received and validate data.</param>
-        /// <returns></returns>
-        bool TryRequestUserValidation(string key, string url, out ValidationData data)
-        {
-            if (!string.IsNullOrEmpty(key) && url != null)
-            {
-                var req = (HttpWebRequest)WebRequest.Create(string.Format(ValidateUrl, key, url));
-                req.Timeout = 5 * 1000;
+				AdminNotice(app, $"License has been verified, although it is no valid. Expiration date is {data.Expiration:d}.", success: false);
+			}
+			else
+			{
+				AdminNotice(app, $"Invalid license '{key}'. Domain '{uri.Host}' has not been registered.", success: false);
+			}
+		}
 
-                try
-                {
-                    using var r = (HttpWebResponse)req.GetResponse();
+		return false;
+	}
 
-                    if (r.StatusCode == HttpStatusCode.OK)
-                    {
-                        using var reader = new StreamReader(r.GetResponseStream());
+	/// <summary>
+	/// Requests the <see cref="ValidateUrl"/> and updates user registration.
+	/// </summary>
+	/// <param name="key">Given license key or email of the subscription.</param>
+	/// <param name="url">Current website URL.</param>
+	/// <param name="data">Received and validate data.</param>
+	/// <returns></returns>
+	private bool TryRequestUserValidation(string key, string url, out ValidationData data)
+	{
+		if (!string.IsNullOrEmpty(key) && url != null)
+		{
+			var req = (HttpWebRequest)WebRequest.Create(string.Format(ValidateUrl, key, url));
+			req.Timeout = 5 * 1000;
 
-                        data = ValidationData.FromJson(reader.ReadToEnd(), key);
-                        return true;
-                    }
-                }
-                catch { }
-            }
+			try
+			{
+				using var r = (HttpWebResponse)req.GetResponse();
 
-            //
-            data = default;
-            return false;
-        }
+				if (r.StatusCode == HttpStatusCode.OK)
+				{
+					using var reader = new StreamReader(r.GetResponseStream());
 
-        #endregion
+					data = ValidationData.FromJson(reader.ReadToEnd(), key);
+					return true;
+				}
+			}
+			catch { }
+		}
 
-        static string WpDotNetUrl => "https://www.wpdotnet.com/";
+		//
+		data = default;
+		return false;
+	}
 
-        static string LogoUrl => "https://raw.githubusercontent.com/iolevel/wpdotnet-sdk/master/wpdotnet.png";
+	#endregion
 
-        static string PurchaseLink => WpDotNetUrl + "#purchase";
+	private static string WpDotNetUrl => "https://www.wpdotnet.com/";
 
-        static string RegisterBoxId => "wpdotnet-register-box";
+	private static string LogoUrl => "https://raw.githubusercontent.com/iolevel/wpdotnet-sdk/master/wpdotnet.png";
 
-        static string RegisterKeyName => "wpdotnet-register-key";
+	private static string PurchaseLink => WpDotNetUrl + "#purchase";
 
-        static string InformationalVersion => typeof(WordPressOverridesPlugin).GetTypeInfo().Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
+	private static string RegisterBoxId => "wpdotnet-register-box";
 
-        void DashboardRightNow(WpApp app, TextWriter output)
-        {
-            var frameworkVersion =
-                System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription ??
-                Assembly.GetEntryAssembly()?.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName;
-            var process = System.Diagnostics.Process.GetCurrentProcess();
+	private static string RegisterKeyName => "wpdotnet-register-key";
 
-            string licenseRow = "";
+	private static string InformationalVersion => typeof(WordPressOverridesPlugin).GetTypeInfo().Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion;
+
+	private void DashboardRightNow(WpApp app, TextWriter output)
+	{
+		var frameworkVersion =
+			RuntimeInformation.FrameworkDescription ??
+			Assembly.GetEntryAssembly()?.GetCustomAttribute<TargetFrameworkAttribute>()?.FrameworkName;
+		var process = Process.GetCurrentProcess();
+
+		var licenseRow = "";
 
 #if WPDOTNET_LICENSE
             string licensehtml = IsRegistered
@@ -263,7 +260,7 @@ namespace PeachPied.WordPress.Standard.Internal
             licenseRow = $"<b>License:</b> {licensehtml}<br/>";
 #endif
 
-            output.Write($@"
+		output.Write($@"
 <table style=""border:0;width:100%;""><tbody>
 <tr>
     <td><img src=""{LogoUrl}"" style=""width:76px;margin:8px;display:inline;""></td>
@@ -303,12 +300,12 @@ namespace PeachPied.WordPress.Standard.Internal
 ");
             }
 #endif
-        }
+	}
 
-        static readonly string s_GeneratorHtml = $"<meta name=\"generator\" content=\"WpDotNet (PeachPie) {InformationalVersion} \" />";
+	private static readonly string s_GeneratorHtml = $"<meta name=\"generator\" content=\"WpDotNet (PeachPie) {InformationalVersion} \" />";
 
-        ValueTask IWpPlugin.ConfigureAsync(WpApp app, CancellationToken token)
-        {
+	ValueTask IWpPlugin.ConfigureAsync(WpApp app, CancellationToken token)
+	{
 #if WPDOTNET_LICENSE
             if (_isRegistered.HasValue == false || app.Context.Post.Count != 0)
             {
@@ -316,44 +313,44 @@ namespace PeachPied.WordPress.Standard.Internal
             }
 #endif
 
-            //
-            // Dashboard:
-            //
+		//
+		// Dashboard:
+		//
 
-            // add information into Right Now section
-            app.DashboardRightNow(output => DashboardRightNow(app, output));
+		// add information into Right Now section
+		app.DashboardRightNow(output => DashboardRightNow(app, output));
 
-            //
-            // Blogs:
-            //
+		//
+		// Blogs:
+		//
 
-            // alter generator metadata
-            app.AddFilter("get_the_generator_xhtml", new Func<string>(() => s_GeneratorHtml));
+		// alter generator metadata
+		app.AddFilter("get_the_generator_xhtml", new Func<string>(() => s_GeneratorHtml));
 
-            //             app.AddFilter("wp_head", new Action(() =>
-            //             {
-            //                 app.Context.Output.Write(@"<style>
-            // .foldtl {
-            //   position: relative;
-            //   -webkit-box-shadow: 5px -5px 5px rgba(0,0,0,0.2);
-            //   -moz-box-shadow: 5px -5px 5px rgba(0,0,0,0.2);
-            //   box-shadow: 5px -5px 5px rgba(0,0,0,0.2);
-            // }
-            // .foldtl:before {
-            //   content: """";
-            //   position: absolute;
-            //   top: 0%;
-            //   left: 0%;
-            //   width: 0px;
-            //   height: 0px;
-            //   border-top: 70px solid rgba(255,255,255,0.8);
-            //   border-left: 70px solid #ededed;
-            //   -webkit-box-shadow: 7px -7px 7px rgba(0,0,0,0.2);
-            //   -moz-box-shadow: 7px -7px 7px rgba(0,0,0,0.2);
-            //   box-shadow: 7px -7px 7px rgba(0,0,0,0.2);
-            // }
-            // </style>");
-            //             }));
+		//             app.AddFilter("wp_head", new Action(() =>
+		//             {
+		//                 app.Context.Output.Write(@"<style>
+		// .foldtl {
+		//   position: relative;
+		//   -webkit-box-shadow: 5px -5px 5px rgba(0,0,0,0.2);
+		//   -moz-box-shadow: 5px -5px 5px rgba(0,0,0,0.2);
+		//   box-shadow: 5px -5px 5px rgba(0,0,0,0.2);
+		// }
+		// .foldtl:before {
+		//   content: """";
+		//   position: absolute;
+		//   top: 0%;
+		//   left: 0%;
+		//   width: 0px;
+		//   height: 0px;
+		//   border-top: 70px solid rgba(255,255,255,0.8);
+		//   border-left: 70px solid #ededed;
+		//   -webkit-box-shadow: 7px -7px 7px rgba(0,0,0,0.2);
+		//   -moz-box-shadow: 7px -7px 7px rgba(0,0,0,0.2);
+		//   box-shadow: 7px -7px 7px rgba(0,0,0,0.2);
+		// }
+		// </style>");
+		//             }));
 
 #if WPDOTNET_LICENSE
             if (!IsRegistered)
@@ -385,8 +382,7 @@ namespace PeachPied.WordPress.Standard.Internal
             }
 #endif
 
-            //
-            return ValueTask.CompletedTask;
-        }
-    }
+		//
+		return ValueTask.CompletedTask;
+	}
 }

@@ -3,11 +3,18 @@
   <!-- $(PeachpieVersion) property from the current Peachpie.NET.Sdk -->
   <Import Project="Version.props" Sdk="Peachpie.NET.Sdk" Condition=" '$(PeachpieVersion)'=='' " />
 
+  <!-- Load the fork's compiler targets after the packaged SDK props. -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.msbuildproj' and Exists('$(MSBuildProjectDirectory)/wp-includes/version.php')">
+    <_CompileWordPressCore>true</_CompileWordPressCore>
+    <CustomBeforeSdkTargets>$(MSBuildThisFileDirectory)peachpie/src/Peachpie.NET.Sdk/build/Peachpie.NET.Sdk.props</CustomBeforeSdkTargets>
+  </PropertyGroup>
+
   <PropertyGroup>
 
     <LangVersion>latest</LangVersion>
 
-    <!-- common version -->
+    <!-- Version SDK packages separately from the pinned PeachPie project references. -->
+    <Version Condition="'$(WpPackageVersion)' != ''">$(WpPackageVersion)</Version>
     <VersionFileContent>$([System.IO.File]::ReadAllText($(MSBuildThisFileDirectory)wordpress/wp-includes/version.php) )</VersionFileContent>
     <VersionPrefix Condition=" '$(VersionPrefix)'=='' ">$([System.Text.RegularExpressions.Regex]::Match($(VersionFileContent), "\$wp_version\s*=\s*'([0-9\.]+)';").Groups.get_Item(1) )</VersionPrefix>
     <!--VersionSuffix Condition=" '$(VersionSuffix)'=='' ">rc-023</VersionSuffix-->
@@ -23,22 +30,24 @@
     <GenerateNeutralResourcesLanguageAttribute>true</GenerateNeutralResourcesLanguageAttribute>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
-    <!-- signing -->
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)key.snk</AssemblyOriginatorKeyFile>
+    <!-- Preserve the assembly identity without distributing a private signing key. -->
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)AssemblyPublicKey.snk</AssemblyOriginatorKeyFile>
     <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
 
   </PropertyGroup>
 
   <!-- package -->
   <PropertyGroup>
     <RepositoryType>git</RepositoryType>
-    <RepositoryUrl>https://github.com/iolevel/wpdotnet-sdk</RepositoryUrl>
-    <PackageProjectUrl>https://github.com/iolevel/wpdotnet-sdk</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/MBeijer/wpdotnet-sdk</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/MBeijer/wpdotnet-sdk</PackageProjectUrl>
     <PackageOutputPath Condition=" '$(PackageOutputPath)'=='' ">$(MSBuildThisFileDirectory)artifacts</PackageOutputPath>
     <PackageIconPath Condition=" '$(PackageIconPath)'=='' ">$(MSBuildThisFileDirectory)wpdotnet.png</PackageIconPath>
     <PackageIcon>assets/$([System.IO.Path]::GetFileName(&quot;$(PackageIconPath)&quot;))</PackageIcon>
     <PackageReadmePath>$(MSBuildProjectDirectory)/readme.md</PackageReadmePath>
-    <PackageReadme>assets/$([System.IO.Path]::GetFileName(&quot;$(PackageReadmePath)&quot;))</PackageReadme>
+    <PackageReadmePath Condition="Exists('$(MSBuildProjectDirectory)/README.md')">$(MSBuildProjectDirectory)/README.md</PackageReadmePath>
+    <PackageReadme Condition="Exists('$(PackageReadmePath)')">assets/$([System.IO.Path]::GetFileName(&quot;$(PackageReadmePath)&quot;))</PackageReadme>
     <PackageLicenseExpression>GPL-2.0-or-later</PackageLicenseExpression >
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <Authors>wordpress.org, iolevel</Authors>

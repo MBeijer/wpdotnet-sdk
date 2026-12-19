@@ -7,7 +7,7 @@
             "type": "process",
             "args": [
                 "build",
-                "${workspaceFolder}/app/app.csproj",
+                "${workspaceFolder}/wpdotnet-sdk.sln",
                 "--ignore-failed-sources",
                 "/p:GenerateFullPaths=true"
             ],
