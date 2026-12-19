@@ -25,10 +25,7 @@ internal sealed class WpPostQueryHooks(WordPressConfig options) : IWpPlugin
 	public ValueTask ConfigureAsync(WpApp app, CancellationToken token)
 	{
 		var context = app.Context;
-		if (!context.IsWebApplication) return ValueTask.CompletedTask;
-
-		var http = context.GetHttpContext();
-		var service = http.RequestServices.GetRequiredService<IWordPressPostQuery>();
+		// Cron can change posts too, even though it never consumes public snapshots.
 		if (_cache.Enabled)
 		{
 			var changed = false;
@@ -44,7 +41,13 @@ internal sealed class WpPostQueryHooks(WordPressConfig options) : IWpPlugin
 
 			foreach (var hook in ChangeHooks)
 				app.AddFilter(hook, invalidate, accepted_args: 0);
+		}
 
+		if (!context.IsWebApplication) return ValueTask.CompletedTask;
+		var http = context.GetHttpContext();
+		var service = http.RequestServices.GetRequiredService<IWordPressPostQuery>();
+		if (_cache.Enabled)
+		{
 			var request = http.Request;
 			if (HttpMethods.IsGet(request.Method) && !request.QueryString.HasValue &&
 			    !request.Headers.ContainsKey("Cookie") && !request.Headers.ContainsKey("Authorization") &&

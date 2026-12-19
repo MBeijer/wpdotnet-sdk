@@ -23,10 +23,10 @@ internal sealed class WpLookupHistory<T>
 		if (!HttpMethods.IsGet(request.Method) || request.QueryString.HasValue ||
 		    path is not { Length: > 0 and <= 256 } || path[0] != '/' || path.Contains('?') ||
 		    request.Headers.ContainsKey("Cookie") || request.Headers.ContainsKey("Authorization") ||
-		    request.Headers.ContainsKey("Cache-Control") || request.Headers.ContainsKey("Pragma") ||
 		    http.User.Identities.Any(identity => identity.IsAuthenticated))
 			return null;
 
+		// Even a forced reload can batch fresh database reads. No values are reused.
 		var key = (request.Host, path);
 		_routes.TryGetValue(key, out (T[] Last, T[] Common) history);
 		context.RegisterShutdownCallback(_ =>

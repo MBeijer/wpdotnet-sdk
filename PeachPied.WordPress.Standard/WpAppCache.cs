@@ -8,7 +8,9 @@ namespace PeachPied.WordPress.Standard;
 public sealed class WpAppCache : IWpAppCache
 {
 	private readonly IMemoryCache _memory;
-	private object _generation = new();
+	private readonly object _owner = new();
+	private long _generation;
+	private readonly record struct Entry(long Version, PhpValue Value);
 	private long _revision;
 
 	/// <summary>Attach invalidation even on PHP requests which never resolve the theme.</summary>
@@ -31,47 +33,58 @@ public sealed class WpAppCache : IWpAppCache
 	/// <inheritdoc/>
 	public PhpValue Read(object key, Func<PhpValue> load)
 	{
-		var entry = (_generation, Revision: _revision, key);
-		if (_memory.TryGetValue(entry, out PhpValue cached))
-			return cached.DeepCopy();
+		// Refill the same slot after a write. Putting revision numbers in keys
+		// leaves obsolete entries competing for the request's bounded capacity.
+		var revision = _revision;
+		object slot = (_owner, key);
+		if (_memory.TryGetValue(slot, out Entry cached) && cached.Version == revision)
+			return cached.Value.DeepCopy();
 
 		var result = load();
-		if (entry.Revision == _revision)
-			Remember(entry, result);
+		if (revision == _revision)
+			Remember(slot, revision, result);
 		return result;
 	}
 
 	/// <inheritdoc/>
 	public bool TryGet(IntStringKey group, IntStringKey key, out PhpValue value)
 	{
-		if (!_memory.TryGetValue((_generation, group, key), out value)) return false;
-		value = value.DeepCopy();
+		if (!_memory.TryGetValue((_owner, group, key), out Entry cached) || cached.Version != _generation)
+		{
+			value = default;
+			return false;
+		}
+		value = cached.Value.DeepCopy();
 		return true;
 	}
 
 	/// <inheritdoc/>
 	public void Store(IntStringKey group, IntStringKey key, PhpValue value) =>
-		Remember((_generation, group, key), value);
+		Remember((_owner, group, key), _generation, value);
 
-	private void Remember(object key, PhpValue value)
+	private void Remember(object key, long version, PhpValue value)
 	{
 		// Native WordPress clones objects on read. Leave those, aliases and mutable strings to it.
 		if (value.TypeCode is PhpTypeCode.PhpArray or PhpTypeCode.String or PhpTypeCode.Long
 		    or PhpTypeCode.Double or PhpTypeCode.Boolean or PhpTypeCode.Null)
-			_memory.Set(key, value.DeepCopy(), new MemoryCacheEntryOptions().SetSize(1));
+		{
+			using var entry = _memory.CreateEntry(key);
+			entry.Size = 1;
+			entry.Value = new Entry(version, value.DeepCopy());
+		}
 	}
 
 	/// <inheritdoc/>
 	public void Remove(IntStringKey group, IntStringKey key)
 	{
 		_revision++;
-		_memory.Remove((_generation, group, key));
+		_memory.Remove((_owner, group, key));
 	}
 
 	/// <inheritdoc/>
 	public void Invalidate()
 	{
 		_revision++;
-		_generation = new object();
+		_generation++;
 	}
 }

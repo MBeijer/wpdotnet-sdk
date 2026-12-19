@@ -1,0 +1,92 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Pchp.Core;
+using Peachpie.AspNetCore.Web;
+using PeachPied.WordPress.AspNetCore;
+using PeachPied.WordPress.AspNetCore.Internal;
+using PeachPied.WordPress.Standard;
+using Xunit;
+
+namespace AspNetCore.Tests;
+
+public class PostCacheTests
+{
+	private static DefaultHttpContext Request(IServiceProvider services, string path = "/articles/")
+	{
+		var http = new DefaultHttpContext { RequestServices = services };
+		http.Features.Set<IHttpConnectionFeature>(new HttpConnectionFeature());
+		http.Request.Path = path;
+		http.Request.Method = "GET";
+		http.Request.Host = new HostString("example.test");
+		http.Features.Get<IHttpRequestFeature>().RawTarget = path;
+		return http;
+	}
+
+	[Fact]
+	public async Task ScheduledWritesInvalidatePublicReadsAndReloadsBypassSnapshots()
+	{
+		var registrations = new ServiceCollection();
+		registrations.AddLogging();
+		registrations.AddWordPress();
+		using var root = registrations.BuildServiceProvider(validateScopes: true);
+		var config = new WordPressConfig();
+		config.PostCacheDurations.Add("page", TimeSpan.FromMinutes(1));
+		var hooks = new WpPostQueryHooks(config);
+
+		async Task<PostQueryCache> Observe(bool reload)
+		{
+			using var scope = root.CreateScope();
+			var http = Request(scope.ServiceProvider);
+			if (reload) http.Request.Headers.CacheControl = "no-cache";
+			using var context = http.GetOrCreateContext();
+			await hooks.ConfigureAsync(Substitute.For<WpApp>(context), default);
+			return context.TryGetProperty<PostQueryCache>();
+		}
+
+		var cache = await Observe(false);
+		Assert.NotNull(cache);
+		Assert.Null(await Observe(true));
+		var generation = cache.Generation;
+		using (var scope = root.CreateScope())
+		{
+			var context = scope.ServiceProvider.GetRequiredService<WpCronContext>();
+			var bridge = Substitute.For<WpApp>(context);
+			await hooks.ConfigureAsync(bridge, default);
+			Assert.Null(context.TryGetProperty<PostQueryCache>());
+			var hook = bridge.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(WpApp.AddFilter)
+				&& Equals(c.GetArguments()[0], "clean_post_cache"));
+			((Action)hook.GetArguments()[1])();
+			Assert.True(cache.Generation > generation);
+			generation = cache.Generation;
+		}
+		Assert.True(cache.Generation > generation);
+		Assert.Same(cache, await Observe(false));
+	}
+
+	[Fact]
+	public void ReloadsCanBatchFreshLookupsWithoutLearningFromPrivateRequests()
+	{
+		var history = new WpLookupHistory<long>();
+		using var services = new ServiceCollection().BuildServiceProvider();
+		long[] Observe(long id, bool session = false, string path = "/articles/")
+		{
+			using var context = Context.CreateEmpty();
+			var http = Request(services, path);
+			http.Request.Headers.CacheControl = "no-cache";
+			if (session) http.Request.Headers.Cookie = "session=test";
+			return history.Observe(context, http, new HashSet<long> { id, 42 });
+		}
+
+		Assert.Empty(Observe(1));
+		Assert.Empty(Observe(2));
+		Assert.Null(Observe(3, session: true));
+		Assert.Empty(Observe(2, path: "/other/"));
+		Assert.Equal(new long[] { 42 }, Observe(2));
+	}
+}

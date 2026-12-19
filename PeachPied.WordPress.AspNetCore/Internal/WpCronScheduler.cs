@@ -1,53 +1,72 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Pchp.Core;
 
 namespace PeachPied.WordPress.AspNetCore.Internal;
 
-// simple background scheduler that invokes wp-cron.php in specified interval.
-internal sealed class WpCronScheduler(Action<Context> startup, TimeSpan interval, string rootPath)
+// Cron is a non-HTTP PHP execution with its own scoped theme, bridge and caches.
+internal sealed class WpCronContext : Context
 {
-	public TimeSpan        Interval { get; } = interval;
-	public Action<Context> Startup  { get; } = startup;
-	public string          RootPath { get; } = rootPath;
-
-	private readonly CancellationTokenSource _cancel = new();
-
-	private void ExecuteAsync()
+	public WpCronContext(IServiceProvider services) : base(services)
 	{
+		EnableImplicitAutoload = true;
+		InitOutput(null);
+		InitSuperglobals();
+	}
+
+	internal void Run(Action<Context> startup, string root)
+	{
+		RootPath = WorkingDirectory = root;
+		AutoloadFiles();
+		startup(this);
+		// WpStandard already defines ABSPATH, so wp-cron skips its own bootstrap.
+		Include("", "wp-load.php", once: true, throwOnError: true);
 		try
 		{
-			using var ctx                       = Context.CreateEmpty();
-
-			ctx.RootPath = ctx.WorkingDirectory = RootPath;        // wordpress content files location
-			Startup(ctx);                   // sets the settings constants
-			ctx.Include("", "wp-load.php", once: true); // include 'wp-load.php'
-			ctx.Include("", "wp-cron.php");             // include 'wp-cron.php'
+			Include("", "wp-cron.php", once: true, throwOnError: true);
 		}
-		catch
+		catch (ScriptDiedException exit) when (exit.Status.TypeCode == PhpTypeCode.Long && exit.Status.Long is 0 or 255)
 		{
-			// TODO: log the exception
+			// PeachPie uses 255 for a bare die() at the end of wp-cron.
 		}
 	}
+}
 
-	public void Stop()
+internal static class WpCronScheduler
+{
+	public static void Start(IServiceProvider services, Action<Context> startup, string root)
 	{
-		_cancel.Cancel();
-	}
+		var lifetime = services.GetRequiredService<IHostApplicationLifetime>();
+		var logger = services.GetRequiredService<ILogger<WpCronContext>>();
+		var scopes = services.GetRequiredService<IServiceScopeFactory>();
+		_ = RunAsync(lifetime.ApplicationStopping);
 
-	public static void StartScheduler(Action<Context> startup, TimeSpan interval, string rootpath)
-	{
-		var scheduler = new WpCronScheduler(startup, interval, rootpath);
-		_ = scheduler.Start();
-	}
-
-	private async Task Start()
-	{
-		while (!_cancel.IsCancellationRequested)
+		async Task RunAsync(CancellationToken stopping)
 		{
-			await Task.Delay(Interval);
-			ExecuteAsync();
+			using var timer = new PeriodicTimer(TimeSpan.FromMinutes(2));
+			try
+			{
+				while (await timer.WaitForNextTickAsync(stopping))
+				{
+					try
+					{
+						// Run PHP shutdown hooks while the scoped services are still alive.
+						await using (var scope = scopes.CreateAsyncScope())
+						using (var context = scope.ServiceProvider.GetRequiredService<WpCronContext>())
+							context.Run(startup, root);
+						logger.LogDebug("WordPress cron completed.");
+					}
+					catch (Exception error)
+					{
+						logger.LogError(error, "WordPress cron failed.");
+					}
+				}
+			}
+			catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
 		}
 	}
 }

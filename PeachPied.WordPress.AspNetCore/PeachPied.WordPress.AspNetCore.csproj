@@ -20,6 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AspNetCore.Tests" Key="0024000004800000940000000602000000240000525341310004000001000100dd1ea3de9f5ba0d9a4b97e48a69cd7a8cb2be204af4d284edbda20561b079344f7df900ecd094f2f108e422102c4f1eca7b0cba5b90a27fb8e57fefc0cc6d16220a06a1dff9dc0f377ac8b3d18530cf9a8cc11115fd77b4060ed2f546be33a449caff53a99e620db02e8fc9fbde5282023870dc146902295ce6302a4e63d0bcc" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Scrutor" Version="7.0.0" />
     <PackageReference Include="Microsoft.Extensions.DependencyModel" Version="11.0.1" />

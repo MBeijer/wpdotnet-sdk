@@ -238,7 +238,7 @@ public static class RequestDelegateExtension
 			bool MatchesSite(HttpContext context) => string.IsNullOrEmpty(sitepath) || context.Request.Path.Value.StartsWith(sitepath);
 
 			app.UseWhen(MatchesSite,
-				branch => branch.UsePathBase(sitepath).InstallWordPress(options, path, sitepath));
+				branch => branch.UsePathBase(sitepath).InstallWordPress(options, path, sitepath, scheduleCron: true));
 
 			app.UseWhen(
 				context => !MatchesSite(context) && (string.IsNullOrEmpty(homepath) || context.Request.Path.Value.StartsWith(homepath)),
@@ -247,7 +247,7 @@ public static class RequestDelegateExtension
 			return app;
 		}
 
-		private IApplicationBuilder InstallWordPress(WordPressConfig options, string path = null, string siteurl = null)
+		private IApplicationBuilder InstallWordPress(WordPressConfig options, string path, string siteurl, bool scheduleCron = false)
 		{
 			// wordpress root path:
 			if (path == null)
@@ -339,8 +339,9 @@ public static class RequestDelegateExtension
 			// static files
 			app.UseStaticFiles(new StaticFileOptions { FileProvider = fprovider });
 
-			// fire wp-cron.php asynchronously
-			WpCronScheduler.StartScheduler(startup, TimeSpan.FromSeconds(120), root);
+			// Both URL branches serve the same installation. Schedule it only once.
+			if (scheduleCron)
+				WpCronScheduler.Start(app.ApplicationServices, startup, root);
 
 			return app;
 		}

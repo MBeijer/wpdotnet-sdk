@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Caching.Memory;
 using NSubstitute;
 using Pchp.Core;
 using PeachPied.WordPress.AspNetCore;
@@ -99,6 +100,24 @@ public sealed class WpAppCacheTests : IDisposable
 		Assert.Equal("other", app.GetTermMeta(8, "name", true).String);
 		Assert.Equal("term", app.GetTermMeta(7, "name", true).String);
 		bridge.Received(1).GetTermMeta(7, "name", true);
+	}
+
+	[Fact]
+	public void RefillsAfterWritesReuseTheSameBoundedSlots()
+	{
+		using var scope = _services.CreateScope();
+		using var memory = new MemoryCache(new MemoryCacheOptions { SizeLimit = 2 });
+		var cache = new WpAppCache(scope.ServiceProvider.GetRequiredService<WpApp>(), memory);
+		for (var version = 1; version <= 8; version++)
+		{
+			cache.Invalidate();
+			Assert.False(cache.TryGet("group", "key", out _));
+			cache.Store("group", "key", version);
+			Assert.True(cache.TryGet("group", "key", out var raw));
+			Assert.Equal(version, raw.ToLong());
+			Assert.Equal(version, cache.Read("derived", () => version).ToLong());
+			Assert.Equal(version, cache.Read("derived", () => -1).ToLong());
+		}
 	}
 
 	public void Dispose() => _services.Dispose();
