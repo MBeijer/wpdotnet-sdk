@@ -130,6 +130,76 @@ public class PostCacheTests
 		Assert.Equal(2, Read(r => r.Headers.Cookie = "session=test").Length);
 	}
 
+	[Theory]
+	[InlineData("early")]
+	[InlineData("routing")]
+	[InlineData("signed-in")]
+	[InlineData("external")]
+	[InlineData("filtered")]
+	public async Task PostBatchRunsOnceAtFirstEligibleReadOrAtRouting(string scenario)
+	{
+		var registrations = new ServiceCollection();
+		registrations.AddLogging();
+		registrations.AddWordPress();
+		using var root = registrations.BuildServiceProvider(validateScopes: true);
+		var priming = new WpPostPriming();
+		for (var visit = 0; visit < 3; visit++)
+		{
+			using var scope = root.CreateScope();
+			using var context = Request(scope.ServiceProvider).GetOrCreateContext();
+			var bridge = SharedObjectCacheTests.CreateBridge(context);
+			foreach (var script in new[] { "post", "user", "pluggable" })
+				context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
+			var user = (WP_User)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+			user.ID = visit == 1 && scenario == "signed-in" ? 1 : 0;
+			context.Globals["current_user"] = PhpValue.FromClass(user);
+			context.Globals["wpdb"] = PhpValue.FromClass(System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(wpdb)));
+			var cache = new WpAppCache(bridge, scope.ServiceProvider.GetRequiredKeyedService<IMemoryCache>(typeof(IWpApp)));
+			Assert.True(bridge.UseSharedObjectCache(cache));
+			var objects = Assert.IsType<WpObjectCache>(context.Globals["wp_object_cache"].AsObject());
+			if (visit == 1 && scenario == "external") context.Call("wp_using_ext_object_cache", true);
+			if (visit == 1 && scenario == "filtered")
+				bridge.AddFilter("query", new Func<PhpValue, PhpValue>(value => value));
+
+			// Core checks every ID via wp_cache_get_multiple before hitting the database.
+			// With both IDs cached the two hits identify a real prime without requiring SQL.
+			context.Call("wp_cache_set", 7, "first", "posts");
+			context.Call("wp_cache_set", 8, "second", "posts");
+			await priming.ConfigureAsync(bridge, default);
+			context.Call("do_action", "init");
+			if (visit == 0)
+			{
+				context.Call("do_action", "parse_request");
+				context.Call("wp_cache_get", 7, "posts");
+				context.Call("wp_cache_get", 8, "posts");
+				continue;
+			}
+
+			if (visit == 2)
+			{
+				// Neither the early read nor the prime should renew routing hints.
+				if (scenario != "signed-in") Assert.Null(objects.ObserveObjectRead);
+				break;
+			}
+
+			context.Call("wp_cache_get", 7, "terms");
+			context.Call("wp_cache_get", 99, "posts");
+			context.Call("wp_cache_get", 7, "posts", true);
+			var before = objects.cache_hits.ToLong();
+			if (scenario != "routing")
+			{
+				Assert.Equal("first", context.Call("wp_cache_get", 7, "posts").String);
+				Assert.Equal(before + (scenario == "early" ? 3 : 1), objects.cache_hits.ToLong());
+			}
+
+			before = objects.cache_hits.ToLong();
+			context.Call("do_action", "parse_request");
+			Assert.Equal(before + (scenario is "routing" or "filtered" ? 2 : 0), objects.cache_hits.ToLong());
+			context.Call("wp_cache_delete", 7, "posts");
+			Assert.True(context.Call("wp_cache_get", 7, "posts").IsFalse);
+		}
+	}
+
 	[Fact]
 	public async Task MetadataBatchesStaySeparateAndCannotRenewThemselves()
 	{

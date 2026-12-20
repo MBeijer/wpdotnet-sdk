@@ -53,17 +53,44 @@ internal sealed class WpPostPriming : IWpPlugin
 			var commonTermMeta = _termMeta.Observe(context, http, termMeta.LaterIds);
 			var commonCommentMeta = _commentMeta.Observe(context, http, commentMeta.LaterIds);
 
-			// Run after routing and authentication, before the main query, thumbnails
-			// and template each prime their own overlapping sets of objects.
+			// A plugin can read a post during init, before the main request is parsed.
+			// Move the existing post batch forward only on demand for a known ID.
+			Action<string, long> earlyRead = null;
+			if (commonPosts is { Length: > 1 })
+			{
+				earlyRead = (group, id) =>
+				{
+					if (group != "posts" || Array.IndexOf(commonPosts, id) < 0) return;
+
+					// The prime itself checks the object cache. Detach first so these
+					// checks cannot recurse or teach the next request their own hints.
+					cache.ObserveObjectRead = null;
+					earlyRead = null;
+					if (context.Globals["current_user"].AsObject() is WP_User user && user.ID.ToLong() == 0 &&
+					    context.Globals["wpdb"].AsObject() is wpdb db && db.GetType() == typeof(wpdb) &&
+					    AllowsBatch(context, db) && CanPrime() && ReferenceEquals(cache, context.Globals["wp_object_cache"].AsObject()))
+						PrimePosts();
+				};
+				app.AddFilter("init", new Action(() => cache.ObserveObjectRead ??= earlyRead), int.MinValue, 0);
+			}
+
+			void PrimePosts()
+			{
+				if (commonPosts is not { Length: > 1 }) return;
+				context.GetDeclaredFunction("_prime_post_caches")?.Invoke(context, null, Ids(commonPosts), false, false);
+				commonPosts = null;
+			}
+
+			// Keep routing as the fallback and leave metadata and terms independent.
 			app.AddFilter("parse_request", new Action(() =>
 			{
+				if (earlyRead != null && ReferenceEquals(cache.ObserveObjectRead, earlyRead))
+					cache.ObserveObjectRead = null;
+				earlyRead = null;
 				if (cache.ObserveObjectRead != null || !CanPrime() ||
 				    !ReferenceEquals(cache, context.Globals["wp_object_cache"].AsObject())) return;
 
-				// Keep the groups independent. Reading a post need not fetch its metadata
-				// or relationships, and reading a term need not queue its metadata.
-				if (commonPosts is { Length: > 1 })
-					context.GetDeclaredFunction("_prime_post_caches")?.Invoke(context, null, Ids(commonPosts), false, false);
+				PrimePosts();
 				if (commonMetadata is { Length: > 1 })
 					context.GetDeclaredFunction("update_postmeta_cache")?.Invoke(context, null, Ids(commonMetadata));
 				if (commonTerms is { Length: > 1 })
