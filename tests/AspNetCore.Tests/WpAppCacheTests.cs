@@ -103,6 +103,34 @@ public sealed class WpAppCacheTests : IDisposable
 	}
 
 	[Fact]
+	public void CollidingRawKeysStayIsolatedAcrossGroupsAndOwners()
+	{
+		using var scope = _services.CreateScope();
+		using var memory = new MemoryCache(new MemoryCacheOptions { SizeLimit = 8 });
+		var bridge = scope.ServiceProvider.GetRequiredService<WpApp>();
+		var first = new WpAppCache(bridge, memory);
+		var second = new WpAppCache(bridge, memory);
+		// IntStringKey hashes only the low 32 bits of integer keys.
+		const long other = (1L << 32) + 7;
+		first.Store("group", 7, false);
+		first.Store("group", other, "second");
+		first.Store("another", 7, "third");
+		second.Store("group", 7, "fourth");
+		Assert.True(first.TryGet("group", 7, out var value));
+		Assert.True(value.IsFalse);
+		first.Remove("group", other);
+		Assert.False(first.TryGet("group", other, out _));
+		Assert.True(first.TryGet("group", 7, out value));
+		Assert.True(value.IsFalse);
+		Assert.True(first.TryGet("another", 7, out value));
+		Assert.Equal("third", value.String);
+		Assert.True(second.TryGet("group", 7, out value));
+		Assert.Equal("fourth", value.String);
+		memory.Clear();
+		Assert.False(second.TryGet("group", 7, out _));
+	}
+
+	[Fact]
 	public void RefillsAfterWritesReuseTheSameBoundedSlots()
 	{
 		using var scope = _services.CreateScope();

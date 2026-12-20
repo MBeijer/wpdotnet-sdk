@@ -1,16 +1,22 @@
 using System;
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Pchp.Core;
 using Pchp.Core.Reflection;
 using Pchp.Core.Utilities;
 using Peachpie.Library.MySql.MySqli;
+using PeachPied.WordPress.Standard;
 
 namespace PeachPied.WordPress.AspNetCore.Internal;
 
 /// <summary>Prime recurring post IDs once, using only fresh rows from the current request.</summary>
-internal sealed class WpPostBatch(Context context, WpObjectCache cache, long[] ids)
+internal sealed partial class WpPostBatch(Context context, WpObjectCache cache, long[] ids)
 {
 	private bool _completed;
+	private PhpArray _joined;
+	private string _table;
+	private string _lastChanged;
 
 	public void Observe() => cache.ObserveObjectRead ??= OnRead;
 
@@ -77,9 +83,69 @@ internal sealed class WpPostBatch(Context context, WpObjectCache cache, long[] i
 		if (db.__get("result").AsObject() is not mysqli_result result ||
 		    !Split(rows, result.field_count, columns, out row, out var posts)) return true;
 
-		if (posts.Count != 0) update.Invoke(context, null, PhpValue.Create(PhpAlias.Create(posts)));
+		if (posts.Count != 0)
+		{
+			update.Invoke(context, null, PhpValue.Create(PhpAlias.Create(posts)));
+			Seed(db.posts.ToString(context), posts);
+		}
 		_completed = true;
 		return true;
+	}
+
+	internal void Seed(string table, PhpArray posts)
+	{
+		_joined = posts;
+		_table = table;
+		_lastChanged = context.Call("wp_cache_get_last_changed", "posts").ToString(context);
+	}
+
+	public void Register(WpApp app)
+	{
+		if (!string.IsNullOrEmpty(_lastChanged))
+			app.AddFilter("posts_pre_query", new Func<PhpValue, WP_Query, PhpValue>(Read), int.MaxValue, 2);
+	}
+
+	// A primary key determines the whole row. Accept only the full projection,
+	// the ID and type predicates and optional ordering by a core column.
+	[GeneratedRegex(@"\ASELECT\s+(?<table>[A-Za-z0-9_]+)\.\*\s+FROM\s+\k<table>\s+WHERE\s+1=1" +
+		@"\s+AND \k<table>\.ID = (?<id>[1-9][0-9]{0,18}) AND \k<table>\.post_type = '(?<type>[a-z0-9_-]{1,20})'" +
+		@"(?:\s+ORDER BY \k<table>\.(?:ID|post_date|post_name|post_title|menu_order|post_modified) (?:ASC|DESC))?\s*\z")]
+	private static partial Regex ById();
+
+	private PhpValue Read(PhpValue prior, WP_Query query)
+	{
+		if (!prior.IsNull || !query.request.IsString(out var sql) || sql.Length > 1024 ||
+		    !sql.Contains(".ID = ", StringComparison.Ordinal)) return prior;
+
+		var match = ById().Match(sql);
+		if (!match.Success || match.Groups["table"].Value != _table ||
+		    !long.TryParse(match.Groups["id"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
+		    !query.get("cache_results").ToBoolean() || query.get("suppress_filters").ToBoolean() ||
+		    query.get("fields").ToString() is not ("" or "all") || query.is_preview().ToBoolean() || query.is_feed().ToBoolean() ||
+		    context.Globals["wpdb"].AsObject() is not wpdb db || db.GetType() != typeof(wpdb) ||
+		    db.posts.ToString(context) != _table || !ReferenceEquals(cache, context.Globals["wp_object_cache"].AsObject()) ||
+		    !WpPostPriming.AllowsBatch(context, db) || !WpPostPriming.CanPrime(context)) return prior;
+
+		// With no LIMIT, core counts the returned rows. Let it run any count filters itself.
+		var count = !query.get("no_found_rows").ToBoolean();
+		if (count && context.Globals["wp_filter"].AsArray().ContainsKey("found_posts")) return prior;
+		if (context.Call("wp_cache_get_last_changed", "posts").ToString(context) != _lastChanged) return prior;
+
+		foreach (var pair in _joined)
+		{
+			if (pair.Value.AsObject() is not stdClass post || post.GetRuntimeFields() is not { } fields ||
+			    fields["ID"].ToLong() != id) continue;
+
+			// A deletion, replacement or cache flush after the probe invalidates this shortcut.
+			if (fields["filter"].ToString() != "raw" || fields["post_type"].ToString() != match.Groups["type"].Value ||
+			    fields["post_status"].ToString() != "publish" || !fields["post_password"].StrictEquals("") ||
+			    context.Call("wp_cache_get", id, "posts").AsObject() is not stdClass current ||
+			    current.GetRuntimeFields() is not { } actual || !PhpValue.Create(fields).StrictEquals(actual)) return prior;
+
+			if (count) query.found_posts = 1;
+			return new PhpArray { PhpValue.FromClass(current) };
+		}
+		return prior;
 	}
 
 	internal static bool Split(PhpArray rows, int fields, int columns, out PhpArray probe, out PhpArray posts)

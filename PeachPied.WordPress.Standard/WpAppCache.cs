@@ -9,6 +9,8 @@ public sealed class WpAppCache : IWpAppCache
 {
 	private readonly IMemoryCache _memory;
 	private readonly object _owner = new();
+	private sealed record RawKey(object Owner, IntStringKey Group, IntStringKey Key);
+	private readonly RawKey[] _keys = new RawKey[128];
 	private long _generation;
 	private readonly record struct Entry(long Version, PhpValue Value);
 	private long _revision;
@@ -46,10 +48,20 @@ public sealed class WpAppCache : IWpAppCache
 		return result;
 	}
 
+	// IMemoryCache takes object keys. Reuse frequently requested keys without
+	// retaining values or growing with the number of distinct IDs in a request.
+	private RawKey Slot(IntStringKey group, IntStringKey key)
+	{
+		var index = HashCode.Combine(group, key) & (_keys.Length - 1);
+		var slot = _keys[index];
+		if (slot != null && slot.Group.Equals(group) && slot.Key.Equals(key)) return slot;
+		return _keys[index] = new RawKey(_owner, group, key);
+	}
+
 	/// <inheritdoc/>
 	public bool TryGet(IntStringKey group, IntStringKey key, out PhpValue value)
 	{
-		if (!_memory.TryGetValue((_owner, group, key), out Entry cached) || cached.Version != _generation)
+		if (!_memory.TryGetValue(Slot(group, key), out Entry cached) || cached.Version != _generation)
 		{
 			value = default;
 			return false;
@@ -60,7 +72,7 @@ public sealed class WpAppCache : IWpAppCache
 
 	/// <inheritdoc/>
 	public void Store(IntStringKey group, IntStringKey key, PhpValue value) =>
-		Remember((_owner, group, key), _generation, value);
+		Remember(Slot(group, key), _generation, value);
 
 	private void Remember(object key, long version, PhpValue value)
 	{
@@ -78,7 +90,7 @@ public sealed class WpAppCache : IWpAppCache
 	public void Remove(IntStringKey group, IntStringKey key)
 	{
 		_revision++;
-		_memory.Remove((_owner, group, key));
+		_memory.Remove(Slot(group, key));
 	}
 
 	/// <inheritdoc/>

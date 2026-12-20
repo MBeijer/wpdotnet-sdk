@@ -102,6 +102,7 @@ internal sealed class WpPostPriming : IWpPlugin
 				};
 				slugBatch?.Register(app);
 				termBatch?.Register(app);
+				postBatch?.Register(app);
 			}), int.MaxValue, 0);
 		}
 		else if (commonMetadata != null)

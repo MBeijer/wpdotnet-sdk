@@ -1,6 +1,9 @@
+using System;
+using System.Runtime.CompilerServices;
 using System.Text;
 using NSubstitute;
 using Pchp.Core;
+using PeachPied.WordPress.AspNetCore;
 using PeachPied.WordPress.AspNetCore.Internal;
 using PeachPied.WordPress.Standard;
 using Xunit;
@@ -9,6 +12,79 @@ namespace AspNetCore.Tests;
 
 public class PostBatchTests
 {
+	[Fact]
+	public void OnlyUnchangedPublicRowsSatisfyAnExactIdQuery()
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		var bridge = SharedObjectCacheTests.CreateBridge(context);
+		foreach (var script in new[] { "post", "user", "pluggable" })
+			context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
+		var user = (WP_User)RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+		user.ID = 0;
+		context.Globals["current_user"] = PhpValue.FromClass(user);
+		var db = (wpdb)RuntimeHelpers.GetUninitializedObject(typeof(wpdb));
+		db.posts = "site_posts";
+		context.Globals["wpdb"] = PhpValue.FromClass(db);
+		Assert.True(bridge.UseSharedObjectCache(Substitute.For<IWpAppCache>()));
+		var cache = Assert.IsType<WpObjectCache>(context.Globals["wp_object_cache"].AsObject());
+		var batch = new WpPostBatch(context, cache, [7, 8, 9]);
+		static PhpValue Post(long id, string status = "publish", string password = "", string title = "title") =>
+			PhpValue.FromClass(new PhpArray
+			{
+				["ID"] = id, ["post_status"] = status, ["post_password"] = password,
+				["post_type"] = "article", ["post_title"] = title
+			}.ToObject());
+		var posts = new PhpArray { Post(7), Post(8, "draft"), Post(9, password: "protected") };
+		context.Call("wp_cache_set", "last_changed", "v1", "posts");
+		context.Call("update_post_cache", PhpValue.Create(PhpAlias.Create(posts)));
+		batch.Seed("site_posts", posts);
+		batch.Register(bridge);
+		const string sql = "SELECT site_posts.* FROM site_posts WHERE 1=1 AND site_posts.ID = 7 " +
+			"AND site_posts.post_type = 'article' ORDER BY site_posts.post_date DESC";
+		var query = new WP_Query(context);
+		query.set("cache_results", true);
+		PhpValue Read(string request = sql, PhpValue prior = default)
+		{
+			query.request = request;
+			query.found_posts = 23;
+			return context.Call("apply_filters", "posts_pre_query", prior, PhpValue.FromClass(query));
+		}
+
+		Assert.Equal(7, Read().AsArray()[0].ToArray()["ID"].ToLong());
+		Assert.Equal(1, query.found_posts.ToLong());
+		Assert.Equal(42, Read(prior: new PhpArray { 42 }).AsArray()[0].ToLong());
+		foreach (var modified in new[]
+		{
+			sql.Replace("= 7", "= 8"), sql.Replace("= 7", "= 9"), sql.Replace("= 7", "= 11"),
+			sql.Replace("article", "page"), sql.Replace("site_posts", "other_posts"),
+			sql.Replace(".*", ".ID"), sql.Replace("ORDER BY", "AND post_parent = 0 ORDER BY"),
+			sql + " LIMIT 1", sql + " FOR UPDATE"
+		})
+		{
+			Assert.True(Read(modified).IsNull);
+			Assert.Equal(23, query.found_posts.ToLong());
+		}
+		user.ID = 1;
+		Assert.True(Read().IsNull);
+		user.ID = 0;
+		context.Call("wp_using_ext_object_cache", true);
+		Assert.True(Read().IsNull);
+		context.Call("wp_using_ext_object_cache", false);
+		bridge.AddFilter("found_posts", new Func<long, long>(n => n + 1));
+		Assert.True(Read().IsNull);
+		query.set("no_found_rows", true);
+		Assert.Single(Read().AsArray().Values);
+		Assert.Equal(23, query.found_posts.ToLong());
+		context.Call("wp_cache_set", "last_changed", "v2", "posts");
+		Assert.True(Read().IsNull);
+		context.Call("wp_cache_set", "last_changed", "v1", "posts");
+		context.Call("wp_cache_delete", 7, "posts");
+		Assert.True(Read().IsNull);
+		var changed = new PhpArray { Post(7, title: "changed") };
+		context.Call("update_post_cache", PhpValue.Create(PhpAlias.Create(changed)));
+		Assert.True(Read().IsNull);
+	}
+
 	[Fact]
 	public void AlreadyCachedPostsDoNotExpandTheQueryOrTriggerAnotherPrime()
 	{
