@@ -45,6 +45,112 @@ public class TermLookupBatchTests
 	private static bool Parse(string sql, out Lookup lookup) =>
 		WpTermLookupBatch.TryParse(sql, "site_terms", "site_term_taxonomy", out lookup);
 
+	private const string ListQuery = "SELECT t.term_id FROM site_terms AS t INNER JOIN site_term_taxonomy AS tt " +
+		"ON t.term_id = tt.term_id WHERE tt.taxonomy IN ('topic') ORDER BY t.name ASC";
+
+	[Fact]
+	public void ListsRequireACompleteUnpaginatedTaxonomyAndPlainSort()
+	{
+		Assert.True(Parse(ListQuery, out var lookup));
+		Assert.Equal(new Lookup("topic", "name", "", "ASC"), lookup);
+		Assert.True(Parse(ListQuery.Replace("name ASC", "slug DESC"), out var descending));
+		Assert.Equal(new Lookup("topic", "slug", "", "DESC"), descending);
+		Assert.False(Parse(ListQuery + " LIMIT 1", out _));
+		Assert.False(Parse(ListQuery + ", t.term_id", out _));
+		Assert.False(Parse(ListQuery.Replace("ORDER BY", "AND tt.count > 0 ORDER BY"), out _));
+		Assert.False(Parse(ListQuery.Replace("'topic'", "'topic', 'tag'"), out _));
+		Assert.False(Parse(ListQuery.Replace("site_terms", "other_terms"), out _));
+		var args = new PhpArray { ["fields"] = "all", ["cache_results"] = true, ["update_term_meta_cache"] = true };
+		Assert.True(WpTermLookupBatch.Eligible(args, list: true));
+		foreach (var flag in new[] { "hide_empty", "hierarchical", "child_of", "childless", "pad_counts", "number", "offset" })
+		{
+			args[flag] = 1;
+			Assert.False(WpTermLookupBatch.Eligible(args, list: true));
+			args[flag] = 0;
+		}
+	}
+
+	[Theory]
+	[InlineData("-")]
+	[InlineData("2:101,2")]
+	[InlineData("2:101,")]
+	[InlineData("1:101,2,")]
+	[InlineData("1:0,")]
+	[InlineData("1:9223372036854775808,")]
+	[InlineData("33:")]
+	public void AmbiguousOrTruncatedListsCannotSupplyPartialResults(string text)
+	{
+		var result = WpTermLookupBatch.ParseList(text);
+		Assert.Null(result.List);
+		Assert.Equal(-1, result.Id);
+	}
+
+	[Theory]
+	[InlineData("2:41,9,", true)]
+	[InlineData("-", false)]
+	[InlineData("2:41,9", false)]
+	public void JoinedListsPreserveOrderAndUseLiveTermFilters(string column, bool complete)
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		var app = SharedObjectCacheTests.CreateBridge(context);
+		foreach (var script in new[] { "class-wp-term", "user", "pluggable", "class-wp-metadata-lazyloader" })
+			context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
+		var user = (WP_User)RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+		user.ID = 0;
+		context.Globals["current_user"] = PhpValue.FromClass(user);
+		var db = (wpdb)RuntimeHelpers.GetUninitializedObject(typeof(wpdb));
+		db.terms = "site_terms";
+		db.term_taxonomy = "site_term_taxonomy";
+		context.Globals["wpdb"] = PhpValue.FromClass(db);
+		var query = (WP_Term_Query)RuntimeHelpers.GetUninitializedObject(typeof(WP_Term_Query));
+		query.query_vars = new PhpArray { ["fields"] = "all", ["cache_results"] = true, ["update_term_meta_cache"] = true };
+		query.request = ListQuery;
+		foreach (var id in new[] { 9, 41 })
+		{
+			var item = new PhpArray { ["term_id"] = id, ["taxonomy"] = "topic", ["filter"] = "raw" }.ToObject();
+			context.Call("wp_cache_set", id, PhpValue.FromClass(item), "terms");
+		}
+		Assert.True(Parse(ListQuery, out var lookup));
+		var requested = new System.Collections.Generic.HashSet<Lookup>();
+		var batch = new WpTermLookupBatch(context, requested, [lookup]);
+		batch.Register(app);
+		var salt = batch.PrepareJoin(db);
+		var posts = new WpEmptyPostTypes(context, [], ["article", "page"], terms: batch);
+		Assert.True(posts.IsAbsent("article", "p1", () => new PhpArray { 0, 1, column }, termSalt: salt));
+		int calls = 0;
+		app.AddFilter("get_term", new Func<WP_Term, WP_Term>(term =>
+		{
+			term.name = "filtered" + ++calls;
+			return term;
+		}));
+		PhpArray queued = null;
+		app.AddFilter("metadata_lazyloader_queued_objects", new Action<PhpArray, string>((ids, type) =>
+		{
+			if (type == "term") queued = ids;
+		}), 10, 2);
+		PhpValue Read() => context.Call("apply_filters", "terms_pre_query", PhpValue.Null, PhpValue.FromClass(query));
+		if (!complete)
+		{
+			Assert.True(Read().IsNull);
+			Assert.Empty(requested);
+			Assert.Equal(0, calls);
+			return;
+		}
+		var list = Read().AsArray();
+		Assert.Contains(lookup, requested);
+		Assert.Equal(41, Assert.IsType<WP_Term>(list[0].AsObject()).term_id.ToLong());
+		Assert.Equal(9, Assert.IsType<WP_Term>(list[1].AsObject()).term_id.ToLong());
+		Assert.Equal(41, queued[0].ToLong());
+		Assert.Equal(9, queued[1].ToLong());
+		Assert.Equal("filtered3", Assert.IsType<WP_Term>(Read().AsArray()[0].AsObject()).name.ToString());
+		user.ID = 1;
+		Assert.True(Read().IsNull);
+		user.ID = 0;
+		context.Call("wp_cache_set", "last_changed", "new", "terms");
+		Assert.True(Read().IsNull);
+		Assert.Empty(WpTermLookupBatch.ParseList("0:").List);
+	}
+
 	[Fact]
 	public void BatchesOnlyFullObjectsWithoutHierarchyOrMetadataProcessing()
 	{
@@ -75,16 +181,16 @@ public class TermLookupBatchTests
 		var batch = new WpTermLookupBatch(context, [], [first, second, last]);
 		var reads = 0;
 		PhpArray Load() => ++reads == 1 ? new PhpArray { "41", "-1", "0" } : new PhpArray { 42, 43, 9 };
-		Assert.Equal(-1, batch.Resolve(first with { Taxonomy = "unknown" }, "v1", Load));
-		Assert.Equal(-1, batch.Resolve(first, "", Load));
+		Assert.Equal(-1, batch.Resolve(first with { Taxonomy = "unknown" }, "v1", Load).Id);
+		Assert.Equal(-1, batch.Resolve(first, "", Load).Id);
 		Assert.Equal(0, reads);
-		Assert.Equal(41, batch.Resolve(first, "v1", Load));
-		Assert.Equal(-1, batch.Resolve(second, "v1", Load));
-		Assert.Equal(0, batch.Resolve(last, "v1", Load));
+		Assert.Equal(41, batch.Resolve(first, "v1", Load).Id);
+		Assert.Equal(-1, batch.Resolve(second, "v1", Load).Id);
+		Assert.Equal(0, batch.Resolve(last, "v1", Load).Id);
 		Assert.Equal(1, reads);
-		Assert.Equal(9, batch.Resolve(last, "v2", Load));
-		Assert.Equal(42, batch.Resolve(first, "v2", Load));
-		Assert.Equal(43, batch.Resolve(second, "v2", Load));
+		Assert.Equal(9, batch.Resolve(last, "v2", Load).Id);
+		Assert.Equal(42, batch.Resolve(first, "v2", Load).Id);
+		Assert.Equal(43, batch.Resolve(second, "v2", Load).Id);
 		Assert.Equal(2, reads);
 	}
 
@@ -102,13 +208,13 @@ public class TermLookupBatchTests
 		Assert.True(posts.IsAbsent("article", "p1", () => new PhpArray { 0, 1, "41", 0, -1, 55 }, slugs, "t1"));
 		PhpArray Unexpected() => throw new InvalidOperationException();
 		Assert.Equal(55, slugs.Resolve(slug, "p1", _ => Unexpected()).AsArray()[0].ToLong());
-		Assert.Equal(41, terms.Resolve(first, "t1", Unexpected));
-		Assert.Equal(0, terms.Resolve(missing, "t1", Unexpected));
-		Assert.Equal(-1, terms.Resolve(ambiguous, "t1", Unexpected));
+		Assert.Equal(41, terms.Resolve(first, "t1", Unexpected).Id);
+		Assert.Equal(0, terms.Resolve(missing, "t1", Unexpected).Id);
+		Assert.Equal(-1, terms.Resolve(ambiguous, "t1", Unexpected).Id);
 		Assert.False(posts.IsAbsent("article", "p2", () => new PhpArray { 1, 1 }));
-		Assert.Equal(41, terms.Resolve(first, "t1", Unexpected));
-		Assert.Equal(42, terms.Resolve(missing, "t2", () => new PhpArray { 0, 42, 43 }));
-		Assert.Equal(0, terms.Resolve(first, "t2", Unexpected));
+		Assert.Equal(41, terms.Resolve(first, "t1", Unexpected).Id);
+		Assert.Equal(42, terms.Resolve(missing, "t2", () => new PhpArray { 0, 42, 43 }).Id);
+		Assert.Equal(0, terms.Resolve(first, "t2", Unexpected).Id);
 		Assert.False(posts.IsAbsent("article", "p2", Unexpected));
 	}
 
@@ -125,7 +231,7 @@ public class TermLookupBatchTests
 			var slugs = new WpPostSlugBatch(context, [], [slug]);
 			var posts = new WpEmptyPostTypes(context, [], ["article", "page"], slugs, terms);
 			Assert.False(posts.IsAbsent("article", "p1", () => row, slugs, "t1"));
-			Assert.Equal(-1, terms.Resolve(first, "t1", () => throw new InvalidOperationException()));
+			Assert.Equal(-1, terms.Resolve(first, "t1", () => throw new InvalidOperationException()).Id);
 			Assert.True(slugs.Resolve(slug, "p1", _ => throw new InvalidOperationException()).IsNull);
 		}
 	}
@@ -164,7 +270,7 @@ public class TermLookupBatchTests
 			Assert.Null(batch.PrepareJoin(db));
 		}
 		else
-			Assert.Equal(41, batch.Resolve(first, salt, () => new PhpArray { 41, 0 }));
+			Assert.Equal(41, batch.Resolve(first, salt, () => new PhpArray { 41, 0 }).Id);
 		int calls = 0;
 		app.AddFilter("get_term", new Func<WP_Term, WP_Term>(term =>
 		{
@@ -205,11 +311,11 @@ public class TermLookupBatchTests
 		var first = new Lookup("topic", "slug", "example");
 		var second = first with { Value = "another" };
 		var batch = new WpTermLookupBatch(context, [], [first, second]);
-		Assert.Equal(-1, batch.Resolve(first, "v1", () => null));
-		Assert.Equal(-1, batch.Resolve(second, "v1", () => throw new Exception("Retried failed batch")));
-		Assert.Equal(-1, batch.Resolve(first, "v2", () => new PhpArray { 42 }));
-		Assert.Equal(-1, batch.Resolve(first, "v3", () => new PhpArray { 42, "bad" }));
-		Assert.Equal(-1, batch.Resolve(first, "v4", () => new PhpArray { 42, -2 }));
-		Assert.Equal(-1, batch.Resolve(first, "v5", () => new PhpArray { 42, PhpValue.Null }));
+		Assert.Equal(-1, batch.Resolve(first, "v1", () => null).Id);
+		Assert.Equal(-1, batch.Resolve(second, "v1", () => throw new Exception("Retried failed batch")).Id);
+		Assert.Equal(-1, batch.Resolve(first, "v2", () => new PhpArray { 42 }).Id);
+		Assert.Equal(-1, batch.Resolve(first, "v3", () => new PhpArray { 42, "bad" }).Id);
+		Assert.Equal(-1, batch.Resolve(first, "v4", () => new PhpArray { 42, -2 }).Id);
+		Assert.Equal(-1, batch.Resolve(first, "v5", () => new PhpArray { 42, PhpValue.Null }).Id);
 	}
 }
