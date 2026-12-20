@@ -123,15 +123,18 @@ public sealed class SharedObjectCacheTests : IDisposable
 		_context.Call("wp_cache_get", "7", "post_meta");
 		_context.Call("wp_cache_get", 7, "terms");
 		_context.Call("wp_cache_get", 7, "term_meta");
+		_context.Call("wp_cache_get_multiple", new PhpArray { 7 }, "user_meta");
 
 		_context.Call("wp_cache_get", 7, "posts", true);
+		_context.Call("wp_cache_get", 7, "user_meta", true);
 		_context.Call("wp_cache_get_multiple", new PhpArray { 7, 8 }, "terms", true);
 		_context.Call("wp_cache_get", "last_changed", "posts");
 		_context.Call("wp_cache_get", -1, "post_meta");
 		_context.Call("wp_cache_get", 9, "users");
 		_context.Call("wp_cache_set", 10, "new", "posts");
 		_context.Call("wp_cache_delete", 7, "posts");
-		Assert.Equal(new[] { ("posts", 7L), ("posts", 8L), ("posts", 7L), ("post_meta", 7L), ("terms", 7L), ("term_meta", 7L) }, reads);
+		Assert.Equal(new[] { ("posts", 7L), ("posts", 8L), ("posts", 7L), ("post_meta", 7L),
+			("terms", 7L), ("term_meta", 7L), ("user_meta", 7L) }, reads);
 	}
 
 	[Fact]

@@ -44,7 +44,7 @@ internal sealed class WpObjectCache : WP_Object_Cache
 		// Bulk reads also pass through get. Count hits as demand so a successful
 		// prime doesn't cause the following request to forget those IDs.
 		if (ObserveObjectRead is { } observe && !forced && id.IsInteger && id.Integer > 0 &&
-		    bucket.String is "posts" or "post_meta" or "terms" or "term_meta")
+		    bucket.String is "posts" or "post_meta" or "terms" or "term_meta" or "user_meta")
 			observe(bucket.String, id.Integer);
 
 		if (forced)
