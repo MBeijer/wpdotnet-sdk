@@ -23,17 +23,7 @@ public sealed class SharedObjectCacheTests : IDisposable
 	public SharedObjectCacheTests()
 	{
 		_context = Context.CreateConsole(string.Empty);
-		_context.DefineConstant("ABSPATH", _context.RootPath + "/");
-		_context.DefineConstant("WPINC", "wp-includes");
-		foreach (var script in new[] { "load", "plugin", "cache", "cache-compat", "functions", "meta", "taxonomy" })
-			_context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
-		_context.Call("wp_cache_init");
-
-		_bridge = Substitute.For<WpApp>(_context);
-		_bridge.When(x => x.AddFilter(Arg.Any<string>(), Arg.Any<Delegate>(), Arg.Any<long>(), Arg.Any<long>()))
-			.Do(call => _context.Call("add_filter", call.ArgAt<string>(0), PhpValue.FromClass(call.ArgAt<Delegate>(1)),
-				call.ArgAt<long>(2), call.ArgAt<long>(3)));
-		_bridge.GetOption(Arg.Any<string>()).Returns(call => _context.Call("get_option", call.ArgAt<string>(0)));
+		_bridge = CreateBridge(_context);
 
 		_bridge.GetTermMeta(Arg.Any<PhpValue>(), Arg.Any<PhpValue>(), Arg.Any<PhpValue>())
 			.Returns(call => _context.Call("get_term_meta", call.ArgAt<PhpValue>(0), call.ArgAt<PhpValue>(1), call.ArgAt<PhpValue>(2)));
@@ -44,6 +34,22 @@ public sealed class SharedObjectCacheTests : IDisposable
 		_services = services.BuildServiceProvider(validateScopes: true);
 		_scope = _services.CreateScope();
 		_cache = _scope.ServiceProvider.GetRequiredService<IWpAppCache>();
+	}
+
+	internal static WpApp CreateBridge(Context context)
+	{
+		context.DefineConstant("ABSPATH", context.RootPath + "/");
+		context.DefineConstant("WPINC", "wp-includes");
+		foreach (var script in new[] { "load", "plugin", "cache", "cache-compat", "functions", "meta", "taxonomy" })
+			context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
+		context.Call("wp_cache_init");
+
+		var bridge = Substitute.For<WpApp>(context);
+		bridge.When(x => x.AddFilter(Arg.Any<string>(), Arg.Any<Delegate>(), Arg.Any<long>(), Arg.Any<long>()))
+			.Do(call => context.Call("add_filter", call.ArgAt<string>(0), PhpValue.FromClass(call.ArgAt<Delegate>(1)),
+				call.ArgAt<long>(2), call.ArgAt<long>(3)));
+		bridge.GetOption(Arg.Any<string>()).Returns(call => context.Call("get_option", call.ArgAt<string>(0)));
+		return bridge;
 	}
 
 	[Fact]

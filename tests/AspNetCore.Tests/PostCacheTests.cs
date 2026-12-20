@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Pchp.Core;
@@ -18,6 +19,13 @@ namespace AspNetCore.Tests;
 
 public class PostCacheTests
 {
+	private sealed class SampleClock : TimeProvider
+	{
+		public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+		public TimeSpan Elapsed { get; set; }
+		public override long GetTimestamp() => Elapsed.Ticks;
+	}
+
 	private static DefaultHttpContext Request(IServiceProvider services, string path = "/articles/")
 	{
 		var http = new DefaultHttpContext { RequestServices = services };
@@ -120,6 +128,63 @@ public class PostCacheTests
 			r.Host = new HostString("another.test");
 		}));
 		Assert.Equal(2, Read(r => r.Headers.Cookie = "session=test").Length);
+	}
+
+	[Fact]
+	public async Task StableOptionsReuseRequestReadsAndRespectNewFilters()
+	{
+		var registrations = new ServiceCollection();
+		registrations.AddLogging();
+		registrations.AddWordPress();
+		using var root = registrations.BuildServiceProvider(validateScopes: true);
+		var priming = new WpOptionPriming();
+		for (var visit = 0; visit < 3; visit++)
+		{
+			using var scope = root.CreateScope();
+			using var context = Request(scope.ServiceProvider).GetOrCreateContext();
+			var bridge = SharedObjectCacheTests.CreateBridge(context);
+			var colour = "red" + visit;
+			context.Call("wp_cache_set", "alloptions", new PhpArray { ["colour"] = colour, ["size"] = "large" }, "options");
+			var app = new CachedWpApp(bridge, scope.ServiceProvider.GetRequiredKeyedService<IMemoryCache>(typeof(IWpApp)));
+			await priming.ConfigureAsync(bridge, default);
+
+			Assert.Equal(colour, app.GetOption("colour").String);
+			Assert.Equal(colour, app.GetOption("colour").String);
+			Assert.Equal("large", app.GetOption("size").String);
+			bridge.Received(visit == 2 ? 1 : 2).GetOption("colour");
+
+			if (visit == 2)
+			{
+				var calls = 0;
+				app.AddFilter("option_colour", new Func<string, string>(s => s + ++calls));
+				Assert.Equal(colour + "1", app.GetOption("colour").String);
+				Assert.Equal(colour + "2", app.GetOption("colour").String);
+			}
+		}
+	}
+
+	[Fact]
+	public void StableOptionKeysPauseSamplingUntilTheDeadlineAndThenAdapt()
+	{
+		using var services = new ServiceCollection().BuildServiceProvider();
+		var clock = new SampleClock();
+		var history = new WpLookupHistory<string>(sampleInterval: TimeSpan.FromSeconds(30), clock: clock);
+		string[] Read(int second, bool expectedLearning, params string[] names)
+		{
+			using var context = Context.CreateEmpty();
+			clock.Elapsed = TimeSpan.FromSeconds(second);
+			var hints = history.Observe(context, Request(services), new HashSet<string>(names), out var learning);
+			Assert.Equal(expectedLearning, learning);
+			return hints.Order().ToArray();
+		}
+
+		Assert.Empty(Read(0, true, "one", "two"));
+		Assert.Equal(new[] { "one", "two" }, Read(1, true, "two", "one"));
+		Assert.Equal(new[] { "one", "two" }, Read(2, false));
+		Assert.Equal(new[] { "one", "two" }, Read(30, false));
+		Assert.Equal(new[] { "one", "two" }, Read(31, true, "one", "three"));
+		Assert.Equal(new[] { "one" }, Read(32, true, "one", "three"));
+		Assert.Equal(new[] { "one", "three" }, Read(33, false));
 	}
 
 	[Fact]

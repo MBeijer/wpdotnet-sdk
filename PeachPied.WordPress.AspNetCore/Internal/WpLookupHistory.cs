@@ -31,16 +31,21 @@ internal static class WpLookupScope
 }
 
 /// <summary>Remember lookup keys, never the values returned by WordPress.</summary>
-internal sealed class WpLookupHistory<T>(bool siteWide = false)
+internal sealed class WpLookupHistory<T>(bool siteWide = false, TimeSpan sampleInterval = default, TimeProvider clock = null)
 {
 	// Keep churn from visitors with changing cookies out of the public cache.
 	private readonly MemoryCache _public = new(new MemoryCacheOptions { SizeLimit = 16384 });
 	private readonly MemoryCache _visitors = new(new MemoryCacheOptions { SizeLimit = 8192 });
-	private sealed record Observations(T[] Last, T[] Common);
+	private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+	private sealed record Observations(T[] Last, T[] Common, long? StableSince);
 
 	/// <summary>Return null for ineligible requests. Learn from completed reads even on cache hits.</summary>
 	public T[] Observe(Context context, HttpContext http, HashSet<T> requested)
+		=> Observe(context, http, requested, out _);
+
+	public T[] Observe(Context context, HttpContext http, HashSet<T> requested, out bool learning)
 	{
+		learning = false;
 		var request = http.Request;
 		// The rewriter has already replaced Request.Path with the front controller.
 		var path = http.Features.Get<IHttpRequestFeature>()?.RawTarget;
@@ -68,6 +73,11 @@ internal sealed class WpLookupHistory<T>(bool siteWide = false)
 			routes.TryGetValue(key, out history);
 		}
 
+		// A read-only visit must not extend the sampling window or the cache lifetime.
+		if (history?.StableSince is long since && _clock.GetElapsedTime(since) < sampleInterval)
+			return history.Common;
+
+		learning = true;
 		context.RegisterShutdownCallback(_ =>
 		{
 			if (http.Response.StatusCode != StatusCodes.Status200OK || http.RequestAborted.IsCancellationRequested ||
@@ -90,7 +100,10 @@ internal sealed class WpLookupHistory<T>(bool siteWide = false)
 			// one-off reads and keep only keys used by both requests.
 			var last = requested.ToArray();
 			var common = history?.Last.Where(requested.Contains).ToArray() ?? (siteWide ? [] : last);
-			routes.Set(key, new Observations(last, common), new MemoryCacheEntryOptions()
+			long? stableSince = sampleInterval > TimeSpan.Zero && history != null && common.Length > 1 &&
+			                    history.Last.Length == common.Length && last.Length == common.Length
+				? _clock.GetTimestamp() : null;
+			routes.Set(key, new Observations(last, common, stableSince), new MemoryCacheEntryOptions()
 				.SetSize(Math.Max(128, requested.Count + common.Length))
 				.SetAbsoluteExpiration(TimeSpan.FromMinutes(5)));
 		});

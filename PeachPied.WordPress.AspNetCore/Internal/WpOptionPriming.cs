@@ -15,7 +15,7 @@ internal sealed class WpOptionPriming : IWpPlugin
 	// The site-wide fallback requires consecutive reads. A route can prime its first reload.
 	// Never retain values, request contexts or an unbounded list of dynamic keys.
 	private const int MaxNames = 512;
-	private readonly WpLookupHistory<string> _routes = new();
+	private readonly WpLookupHistory<string> _routes = new(sampleInterval: TimeSpan.FromSeconds(30));
 	private readonly WpLookupHistory<string> _site = new(siteWide: true);
 
 	public ValueTask ConfigureAsync(WpApp app, CancellationToken token)
@@ -33,7 +33,15 @@ internal sealed class WpOptionPriming : IWpPlugin
 		// WordPress skips options already autoloaded and handles both hits and
 		// misses. Its ordinary option filters and write invalidation still apply.
 		var routeNames = new HashSet<string>(StringComparer.Ordinal);
-		var route = _routes.Observe(context, http, routeNames);
+		var route = _routes.Observe(context, http, routeNames, out var learning);
+		// Once the path has a stable batch, keep reading fresh values but skip
+		// the PHP callback on every get_option until the next sample.
+		if (!learning && route is { Length: > 1 })
+		{
+			prime.Invoke(context, null, new PhpArray(route));
+			return ValueTask.CompletedTask;
+		}
+
 		var names = new HashSet<string>(StringComparer.Ordinal);
 		var common = _site.Observe(context, http, names);
 		var keys = route is { Length: > 1 } ? route : common;

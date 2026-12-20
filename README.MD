@@ -238,7 +238,12 @@ request-local cache, including on forced reloads.
 
 `WordPress:EnableOptionPriming` is opt-in. It batches option names for
 the current path and falls back to names observed on consecutive visits
-to the same host. Requests with query strings, authorization headers or
+to the same host. When two consecutive samples for a path contain the
+same set of at least two option names, the SDK pauses observation for
+30 seconds. WordPress still reads fresh values for each request, runs
+filters and loads any additional options on demand.
+
+Requests with query strings, authorization headers or
 authenticated ASP.NET identities can use the public option fallback but
 do not contribute observations or use path-specific hints.
 
