@@ -242,6 +242,13 @@ it adds those IDs to the WordPress lazy loader before the first read.
 WordPress fetches metadata only when requested. A page that queues just
 one batch per type supplies no additional IDs for the next visit.
 
+For repeated single-post queries by slug, the SDK remembers up to 32
+lookup keys per path. It combines matching published-post ID lookups
+with the same post type and sort order in one database call. IDs and
+misses live only for that request and expire when WordPress changes
+the posts cache timestamp. Additional conditions, pagination counts,
+custom database implementations or SQL filters keep the normal query path.
+
 `WordPress:EnableOptionPriming` is opt-in. It batches option names for
 the current path and falls back to names observed on consecutive visits
 to the same host. When two consecutive samples for a path contain the

@@ -12,6 +12,7 @@ namespace PeachPied.WordPress.AspNetCore.Internal;
 internal sealed class WpPostPriming : IWpPlugin
 {
 	private const int MaxIds = 64;
+	private readonly WpLookupHistory<WpPostSlugBatch.Lookup> _slugs = new();
 	private readonly WpLookupHistory<long> _posts = new();
 	private readonly WpLookupHistory<long> _metadata = new();
 	private readonly WpLookupHistory<long> _terms = new();
@@ -37,6 +38,8 @@ internal sealed class WpPostPriming : IWpPlugin
 			if (commonMetadata == null && commonPosts == null && commonTerms == null)
 				return ValueTask.CompletedTask;
 
+			var slugs = new HashSet<WpPostSlugBatch.Lookup>();
+			var commonSlugs = _slugs.Observe(context, http, slugs);
 			var termMeta = new MetadataBatches();
 			var commentMeta = new MetadataBatches();
 			var commonTermMeta = _termMeta.Observe(context, http, termMeta.LaterIds);
@@ -83,6 +86,8 @@ internal sealed class WpPostPriming : IWpPlugin
 					};
 					if (requested is { Count: < MaxIds }) requested.Add(id);
 				};
+				if (commonSlugs != null)
+					new WpPostSlugBatch(context, slugs, commonSlugs).Register(app);
 			}), int.MaxValue, 0);
 		}
 		else if (commonMetadata != null)
