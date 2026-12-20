@@ -44,6 +44,13 @@ internal sealed class WpLookupHistory<T>(bool siteWide = false, TimeSpan sampleI
 		=> Observe(context, http, requested, out _);
 
 	public T[] Observe(Context context, HttpContext http, HashSet<T> requested, out bool learning)
+		=> Lookup(context, http, requested, out learning);
+
+	// Bootstrap can consult the same hints before the regular observers run.
+	// It must never register another shutdown callback or refresh the sample.
+	public T[] Peek(HttpContext http) => Lookup(null, http, null, out _);
+
+	private T[] Lookup(Context context, HttpContext http, HashSet<T> requested, out bool learning)
 	{
 		learning = false;
 		var request = http.Request;
@@ -74,8 +81,8 @@ internal sealed class WpLookupHistory<T>(bool siteWide = false, TimeSpan sampleI
 		}
 
 		// A read-only visit must not extend the sampling window or the cache lifetime.
-		if (history?.StableSince is long since && _clock.GetElapsedTime(since) < sampleInterval)
-			return history.Common;
+		if (requested == null || history?.StableSince is long since && _clock.GetElapsedTime(since) < sampleInterval)
+			return history?.Common;
 
 		learning = true;
 		context.RegisterShutdownCallback(_ =>

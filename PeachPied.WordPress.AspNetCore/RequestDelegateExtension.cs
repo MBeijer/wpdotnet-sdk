@@ -276,8 +276,9 @@ public static class RequestDelegateExtension
 
 			// list of plugins:
 			var plugins = new WpPluginContainer(options.PluginContainer);
-			if (options.EnableOptionPriming == true)
-				plugins.Add(new WpOptionPriming());
+			var optionPriming = options.EnableOptionPriming == true ? new WpOptionPriming() : null;
+			if (optionPriming != null)
+				plugins.Add(optionPriming);
 			if (options.EnablePostPriming)
 				plugins.Add(new WpPostPriming());
 
@@ -322,6 +323,7 @@ public static class RequestDelegateExtension
 			var startup = new Action<Context>(ctx =>
 			{
 				Apply(ctx, options, wploader);
+				if (!multisite && !subdomainInstall) optionPriming?.BeforeRequest(ctx);
 			});
 
 			// app.UsePhp(

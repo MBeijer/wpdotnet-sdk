@@ -118,6 +118,14 @@ public class PostCacheTests
 
 		Assert.Empty(Read(_ => { }));
 		Assert.Equal(2, Read(_ => { }).Length);
+		var other = Request(services);
+		other.Request.Host = new HostString("another.test");
+		Assert.Null(history.Peek(other));
+		Assert.Null(history.Peek(Request(services, "/other/")));
+		var preview = Request(services);
+		preview.Request.QueryString = new QueryString("?preview=true");
+		Assert.Null(history.Peek(preview));
+		Assert.Equal(2, history.Peek(Request(services)).Length);
 		Assert.Null(Read(r => r.Headers.Authorization = "Bearer test"));
 		Assert.Null(Read(r => r.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity("test"))));
 		Assert.Null(Read(r => r.QueryString = new QueryString("?preview=true")));
@@ -295,6 +303,8 @@ public class PostCacheTests
 		Assert.Equal(new[] { "one", "two" }, Read(1, true, "two", "one"));
 		Assert.Equal(new[] { "one", "two" }, Read(2, false));
 		Assert.Equal(new[] { "one", "two" }, Read(30, false));
+		// Looking up the batch before bootstrap must not delay the next sample.
+		Assert.Equal(new[] { "one", "two" }, history.Peek(Request(services)).Order());
 		Assert.Equal(new[] { "one", "two" }, Read(31, true, "one", "three"));
 		Assert.Equal(new[] { "one" }, Read(32, true, "one", "three"));
 		Assert.Equal(new[] { "one", "three" }, Read(33, false));
