@@ -131,6 +131,49 @@ public class PostCacheTests
 	}
 
 	[Fact]
+	public async Task MetadataBatchesStaySeparateAndCannotRenewThemselves()
+	{
+		var registrations = new ServiceCollection();
+		registrations.AddLogging();
+		registrations.AddWordPress();
+		using var root = registrations.BuildServiceProvider(validateScopes: true);
+		var priming = new WpPostPriming();
+		for (var visit = 0; visit < 3; visit++)
+		{
+			using var scope = root.CreateScope();
+			using var context = Request(scope.ServiceProvider).GetOrCreateContext();
+			var bridge = SharedObjectCacheTests.CreateBridge(context);
+			foreach (var script in new[] { "class-wp-metadata-lazyloader", "comment", "user", "pluggable" })
+				context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
+			var user = (WP_User)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+			user.ID = 0;
+			context.Globals["current_user"] = PhpValue.FromClass(user);
+			var cache = new WpAppCache(bridge, scope.ServiceProvider.GetRequiredKeyedService<IMemoryCache>(typeof(IWpApp)));
+			Assert.True(bridge.UseSharedObjectCache(cache));
+			var batches = new Dictionary<string, long[]>();
+			bridge.AddFilter("metadata_lazyloader_queued_objects", new Action<PhpArray, string>((ids, type) =>
+				batches[type] = ids.Values.Select(id => id.ToLong()).Order().ToArray()), 10, 2);
+			await priming.ConfigureAsync(bridge, default);
+			context.Call("do_action", "parse_request");
+			if (visit == 1)
+			{
+				Assert.Equal(new long[] { 9 }, batches["term"]);
+				Assert.Equal(new long[] { 10 }, batches["comment"]);
+			}
+			else Assert.Empty(batches);
+
+			// A single native batch on the next visit must not perpetuate SDK hints.
+			context.Call("wp_lazyload_term_meta", new PhpArray { 7 });
+			context.Call("wp_lazyload_comment_meta", new PhpArray { 8 });
+			if (visit == 0)
+			{
+				context.Call("wp_lazyload_term_meta", new PhpArray { 9, 0, 9, -1 });
+				context.Call("wp_lazyload_comment_meta", new PhpArray { 10 });
+			}
+		}
+	}
+
+	[Fact]
 	public async Task StableOptionsReuseRequestReadsAndRespectNewFilters()
 	{
 		var registrations = new ServiceCollection();

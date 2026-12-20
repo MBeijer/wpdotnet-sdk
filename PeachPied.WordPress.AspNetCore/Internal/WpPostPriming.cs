@@ -15,6 +15,8 @@ internal sealed class WpPostPriming : IWpPlugin
 	private readonly WpLookupHistory<long> _posts = new();
 	private readonly WpLookupHistory<long> _metadata = new();
 	private readonly WpLookupHistory<long> _terms = new();
+	private readonly WpLookupHistory<long> _termMeta = new();
+	private readonly WpLookupHistory<long> _commentMeta = new();
 
 	public ValueTask ConfigureAsync(WpApp app, CancellationToken token)
 	{
@@ -35,6 +37,11 @@ internal sealed class WpPostPriming : IWpPlugin
 			if (commonMetadata == null && commonPosts == null && commonTerms == null)
 				return ValueTask.CompletedTask;
 
+			var termMeta = new MetadataBatches();
+			var commentMeta = new MetadataBatches();
+			var commonTermMeta = _termMeta.Observe(context, http, termMeta.LaterIds);
+			var commonCommentMeta = _commentMeta.Observe(context, http, commentMeta.LaterIds);
+
 			// Run after routing and authentication, before the main query, thumbnails
 			// and template each prime their own overlapping sets of objects.
 			app.AddFilter("parse_request", new Action(() =>
@@ -50,6 +57,20 @@ internal sealed class WpPostPriming : IWpPlugin
 					context.GetDeclaredFunction("update_postmeta_cache")?.Invoke(context, null, Ids(commonMetadata));
 				if (commonTerms is { Length: > 1 })
 					context.GetDeclaredFunction("_prime_term_caches")?.Invoke(context, null, Ids(commonTerms), false);
+
+				// WordPress queues its first batch itself. Give it the later IDs in
+				// time for the first read, without forcing any metadata queries.
+				if (commonTermMeta is { Length: > 0 })
+					context.GetDeclaredFunction("wp_lazyload_term_meta")?.Invoke(context, null, Ids(commonTermMeta));
+				if (commonCommentMeta is { Length: > 0 })
+					context.GetDeclaredFunction("wp_lazyload_comment_meta")?.Invoke(context, null, Ids(commonCommentMeta));
+
+				// Observe WordPress's own batches after ours, so a hint cannot renew itself.
+				app.AddFilter("metadata_lazyloader_queued_objects", new Action<PhpArray, string>((ids, type) =>
+				{
+					if (type == "term") termMeta.Observe(ids);
+					if (type == "comment") commentMeta.Observe(ids);
+				}), int.MaxValue, 2);
 
 				cache.ObserveObjectRead = (group, id) =>
 				{
@@ -88,6 +109,29 @@ internal sealed class WpPostPriming : IWpPlugin
 			context.GetDeclaredFunction("wp_using_ext_object_cache") is { } external && !external.Invoke(context, null).ToBoolean();
 
 		bool Enabled(string name) => context.TryGetConstant(name, out var value) && value.ToBoolean();
+	}
+
+	private sealed class MetadataBatches
+	{
+		public HashSet<long> LaterIds { get; } = new();
+		private bool _sawFirst;
+
+		public void Observe(PhpArray ids)
+		{
+			if (ids is not { Count: > 0 }) return;
+			if (!_sawFirst)
+			{
+				_sawFirst = true;
+				return;
+			}
+
+			foreach (var pair in ids)
+			{
+				if (LaterIds.Count >= MaxIds) break;
+				var id = pair.Value.ToLong();
+				if (id > 0) LaterIds.Add(id);
+			}
+		}
 	}
 
 	private static PhpArray Ids(long[] values)

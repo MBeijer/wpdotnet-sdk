@@ -236,6 +236,12 @@ for the next visit to that host and path. Subsequent visits keep the keys
 used on both of the last two visits. WordPress reads fresh values into its
 request-local cache, including on forced reloads.
 
+For term and comment metadata, the SDK remembers IDs from batches
+WordPress queues after the first batch of each type. On a repeat visit
+it adds those IDs to the WordPress lazy loader before the first read.
+WordPress fetches metadata only when requested. A page that queues just
+one batch per type supplies no additional IDs for the next visit.
+
 `WordPress:EnableOptionPriming` is opt-in. It batches option names for
 the current path and falls back to names observed on consecutive visits
 to the same host. When two consecutive samples for a path contain the
