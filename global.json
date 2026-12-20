@@ -4,6 +4,6 @@
     "rollForward": "latestFeature"
   },
   "msbuild-sdks": {
-    "Peachpie.NET.Sdk": "1.2.5"
+    "Peachpie.NET.Sdk": "1.2.6"
   }
 }
