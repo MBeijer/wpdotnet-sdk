@@ -88,7 +88,7 @@ public class PostCacheTests
 		Assert.Equal(new long[] { 1, 42 }, Observe(3, session: true).Order());
 		Assert.Equal(new long[] { 1, 42 }, Observe(2).Order());
 		Assert.Equal(new long[] { 42 }, Observe(3, session: true));
-		Assert.Null(Observe(3, session: true, path: "/other/"));
+		Assert.Empty(Observe(3, session: true, path: "/other/"));
 		Assert.Empty(Observe(2, path: "/other/"));
 		Assert.Equal(new long[] { 42 }, Observe(2));
 		Assert.Equal(new long[] { 2, 42 }, Observe(3, session: true).Order());
@@ -114,11 +114,66 @@ public class PostCacheTests
 		Assert.Null(Read(r => r.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity("test"))));
 		Assert.Null(Read(r => r.QueryString = new QueryString("?preview=true")));
 		Assert.Null(Read(r => r.Method = "POST"));
-		Assert.Null(Read(r =>
+		Assert.Empty(Read(r =>
 		{
 			r.Headers.Cookie = "session=test";
 			r.Host = new HostString("another.test");
 		}));
 		Assert.Equal(2, Read(r => r.Headers.Cookie = "session=test").Length);
+	}
+
+	[Fact]
+	public void SiteFallbackLearnsOnlyRepeatedNamesWithinOneHost()
+	{
+		using var services = new ServiceCollection().BuildServiceProvider();
+		var history = new WpLookupHistory<string>(siteWide: true);
+		string[] Read(string path, string name, string host = "example.test")
+		{
+			using var context = Context.CreateEmpty();
+			var http = Request(services, path);
+			http.Request.Host = new HostString(host);
+			return history.Observe(context, http, new HashSet<string> { name, "common" });
+		}
+
+		Assert.Empty(Read("/one", "first"));
+		Assert.Empty(Read("/two", "second"));
+		Assert.Empty(Read("/three", "second", "another.test"));
+		Assert.Equal(new[] { "common" }, Read("/two?preview=true", "private"));
+		Assert.Equal(new[] { "common" }, Read("/two?preview=true", "private"));
+		Assert.Equal(new[] { "common" }, Read("/three", "third"));
+	}
+
+	[Fact]
+	public void CookieOnlyVisitsLearnFreshKeysWithoutChangingPublicOrOtherVisitorHistory()
+	{
+		using var services = new ServiceCollection().BuildServiceProvider();
+		var history = new WpLookupHistory<long>();
+		long[] Read(string cookie, long key, int? userId = 0, int status = 200)
+		{
+			using var context = Context.CreateEmpty();
+			var http = Request(services);
+			http.Response.StatusCode = status;
+			if (cookie != null) http.Request.Headers.Cookie = cookie;
+			var hints = history.Observe(context, http, new HashSet<long> { key, 42 });
+			// WordPress establishes the user after the initial option reads.
+			if (userId.HasValue)
+			{
+				var user = (WP_User)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+				user.ID = userId.Value;
+				context.Globals["current_user"] = PhpValue.FromClass(user);
+			}
+			return hints;
+		}
+
+		Assert.Empty(Read("a=1", 1, userId: 7));
+		Assert.Empty(Read("a=1", 2, userId: null));
+		Assert.Empty(Read("a=1", 3, status: 404));
+		Assert.Empty(Read("a=1", 4));
+		Assert.Empty(Read("a=2", 5));
+		Assert.Equal(new long[] { 4, 42 }, Read("a=1", 6).Order());
+		Assert.Equal(new long[] { 5, 42 }, Read("a=2", 5).Order());
+		Assert.Empty(Read(null, 8));
+		Assert.Equal(new long[] { 8, 42 }, Read("a=1", 7).Order());
+		Assert.Equal(new long[] { 8, 42 }, Read(null, 8).Order());
 	}
 }

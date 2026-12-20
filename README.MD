@@ -230,19 +230,26 @@ remain available. Calls that issue SQL directly through `wpdb` bypass the
 object cache.
 
 On single-site installations, `WordPress:EnablePostPriming` defaults to
-`true`. For anonymous front-end GET requests, the SDK observes post IDs
-used for metadata on two consecutive successful visits to the same host and
-path. On later visits WordPress loads recurring posts and metadata in batches
-into its own request-local cache. Requests with cookies, authorization,
-query strings or cache directives skip this optimization. Set the option to
-`false` to disable it.
+`true`. WordPress batches post, metadata and term reads for anonymous
+front-end GET requests. The first successful visit supplies lookup keys
+for the next visit to that host and path. Subsequent visits keep the keys
+used on both of the last two visits. WordPress reads fresh values into its
+request-local cache, including on forced reloads.
 
-`WordPress:EnableOptionPriming` is opt-in. It batches recurring option names
-across successful front-end GET requests and prefers observations for the
-current path when available. The per-path histories expire after five minutes
-without a successful refresh. Each holds up to 128 paths, with at most 64
-post IDs or 512 option names per path per observation. These histories store
-lookup keys only. WordPress reads the values afresh on each request.
+`WordPress:EnableOptionPriming` is opt-in. It batches option names for
+the current path and falls back to names observed on consecutive visits
+to the same host. Requests with query strings, authorization headers or
+authenticated ASP.NET identities can use the public option fallback but
+do not contribute observations or use path-specific hints.
+
+Requests with cookies prefer existing public hints. When these are missing,
+the SDK keeps separate observations for the same cookie header, host and
+path. It only records them after WordPress establishes an anonymous user.
+The history uses a process-keyed digest of the cookie header. It stores
+neither the header itself nor database results. Observations expire after
+five minutes without a successful refresh. Each lookup group has separate
+limits of 128 public and 64 cookie-specific entries, with up to 64 object
+IDs or 512 option names per observation.
 
 ## Possible Use Cases
 
