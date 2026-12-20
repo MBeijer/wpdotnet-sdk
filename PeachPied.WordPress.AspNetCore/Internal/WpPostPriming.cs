@@ -26,14 +26,14 @@ internal sealed class WpPostPriming : IWpPlugin
 		var http = context.GetHttpContext();
 		var metadata = new HashSet<long>();
 		var commonMetadata = _metadata.Observe(context, http, metadata);
-		if (commonMetadata == null) return ValueTask.CompletedTask;
-
 		if (context.Globals["wp_object_cache"].AsObject() is WpObjectCache cache)
 		{
 			var posts = new HashSet<long>();
 			var terms = new HashSet<long>();
 			var commonPosts = _posts.Observe(context, http, posts);
 			var commonTerms = _terms.Observe(context, http, terms);
+			if (commonMetadata == null && commonPosts == null && commonTerms == null)
+				return ValueTask.CompletedTask;
 
 			// Run after routing and authentication, before the main query, thumbnails
 			// and template each prime their own overlapping sets of objects.
@@ -44,11 +44,11 @@ internal sealed class WpPostPriming : IWpPlugin
 
 				// Keep the groups independent. Reading a post need not fetch its metadata
 				// or relationships, and reading a term need not queue its metadata.
-				if (commonPosts.Length > 1)
+				if (commonPosts is { Length: > 1 })
 					context.GetDeclaredFunction("_prime_post_caches")?.Invoke(context, null, Ids(commonPosts), false, false);
-				if (commonMetadata.Length > 1)
+				if (commonMetadata is { Length: > 1 })
 					context.GetDeclaredFunction("update_postmeta_cache")?.Invoke(context, null, Ids(commonMetadata));
-				if (commonTerms.Length > 1)
+				if (commonTerms is { Length: > 1 })
 					context.GetDeclaredFunction("_prime_term_caches")?.Invoke(context, null, Ids(commonTerms), false);
 
 				cache.ObserveObjectRead = (group, id) =>
@@ -64,7 +64,7 @@ internal sealed class WpPostPriming : IWpPlugin
 				};
 			}), int.MaxValue, 0);
 		}
-		else
+		else if (commonMetadata != null)
 		{
 			// Without the object-cache decorator only metadata reads are observable.
 			app.AddFilter("template_redirect", new Action(() =>

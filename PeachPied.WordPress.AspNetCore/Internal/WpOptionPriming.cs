@@ -13,7 +13,7 @@ namespace PeachPied.WordPress.AspNetCore.Internal;
 /// <summary>Batch recurring option reads through WordPress's request-local cache.</summary>
 internal sealed class WpOptionPriming : IWpPlugin
 {
-	// Only names observed on consecutive requests are hints for the next one.
+	// The site-wide fallback requires consecutive reads. A route can prime its first reload.
 	// Never retain values, request contexts or an unbounded list of dynamic keys.
 	private const int MaxNames = 512;
 	private readonly WpLookupHistory<string> _routes = new();

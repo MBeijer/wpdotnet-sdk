@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -84,9 +85,40 @@ public class PostCacheTests
 		}
 
 		Assert.Empty(Observe(1));
-		Assert.Empty(Observe(2));
-		Assert.Null(Observe(3, session: true));
+		Assert.Equal(new long[] { 1, 42 }, Observe(3, session: true).Order());
+		Assert.Equal(new long[] { 1, 42 }, Observe(2).Order());
+		Assert.Equal(new long[] { 42 }, Observe(3, session: true));
+		Assert.Null(Observe(3, session: true, path: "/other/"));
 		Assert.Empty(Observe(2, path: "/other/"));
 		Assert.Equal(new long[] { 42 }, Observe(2));
+		Assert.Equal(new long[] { 2, 42 }, Observe(3, session: true).Order());
+		Assert.Equal(new long[] { 2, 42 }, Observe(2).Order());
+	}
+
+	[Fact]
+	public void PublicHintsAreIsolatedByHostAndUnavailableForAuthenticatedOrParameterizedRequests()
+	{
+		using var services = new ServiceCollection().BuildServiceProvider();
+		var history = new WpLookupHistory<string>();
+		string[] Read(Action<HttpRequest> configure)
+		{
+			using var context = Context.CreateEmpty();
+			var http = Request(services);
+			configure(http.Request);
+			return history.Observe(context, http, new HashSet<string> { "first", "second" });
+		}
+
+		Assert.Empty(Read(_ => { }));
+		Assert.Equal(2, Read(_ => { }).Length);
+		Assert.Null(Read(r => r.Headers.Authorization = "Bearer test"));
+		Assert.Null(Read(r => r.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity("test"))));
+		Assert.Null(Read(r => r.QueryString = new QueryString("?preview=true")));
+		Assert.Null(Read(r => r.Method = "POST"));
+		Assert.Null(Read(r =>
+		{
+			r.Headers.Cookie = "session=test";
+			r.Host = new HostString("another.test");
+		}));
+		Assert.Equal(2, Read(r => r.Headers.Cookie = "session=test").Length);
 	}
 }
