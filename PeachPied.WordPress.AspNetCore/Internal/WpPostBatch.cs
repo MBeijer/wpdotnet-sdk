@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -10,9 +11,10 @@ using PeachPied.WordPress.Standard;
 
 namespace PeachPied.WordPress.AspNetCore.Internal;
 
-/// <summary>Prime recurring post IDs once, using only fresh rows from the current request.</summary>
-internal sealed partial class WpPostBatch(Context context, WpObjectCache cache, long[] ids)
+/// <summary>Prime recurring posts and terms using only fresh rows from the current request.</summary>
+internal sealed partial class WpPostBatch(Context context, WpObjectCache cache, long[] ids, long[] termIds = null)
 {
+	private const string TermMarker = "wp_batch_term";
 	private bool _completed;
 	private PhpArray _joined;
 	private string _table;
@@ -63,10 +65,51 @@ internal sealed partial class WpPostBatch(Context context, WpObjectCache cache, 
 			return false;
 		}
 
-		// The scalar checks must still return one row if every hinted post was deleted.
-		var sql = new StringBuilder("SELECT checks.*, p.* FROM (").Append(probe)
-			.Append(") AS checks LEFT JOIN %i AS p ON p.ID IN (");
+		var updateTerms = termIds is { Length: > 1 } ? context.GetDeclaredFunction("update_term_cache") : null;
+		var pendingTerms = updateTerms != null && db.terms.IsString(out var termsTable) && termsTable.Length != 0 &&
+		                   db.term_taxonomy.IsString(out var taxonomyTable) && taxonomyTable.Length != 0
+			? missing.Invoke(context, null, WpPostPriming.Ids(termIds), "terms").AsArray()
+			: null;
+		var withTerms = pendingTerms is { Count: > 0 };
+
+		// Each branch reads just one set of rows, avoiding a posts x terms product.
+		// The outer joins preserve the scalar checks even when all hinted IDs disappeared.
+		var sql = new StringBuilder("SELECT checks.*, p.*");
+		if (withTerms) sql.Append(", b.kind AS ").Append(TermMarker).Append(", t.*, tt.*");
+		sql.Append(" FROM (").Append(probe).Append(") AS checks");
+		if (withTerms) sql.Append(" CROSS JOIN (SELECT 0 AS kind UNION ALL SELECT 1) AS b");
+		sql.Append(" LEFT JOIN %i AS p ON ");
+		if (withTerms) sql.Append("b.kind = 0 AND ");
 		args.Add(db.posts);
+		AppendIds(sql.Append("p.ID IN ("), args, pending);
+		if (withTerms)
+		{
+			sql.Append(" LEFT JOIN (%i AS t INNER JOIN %i AS tt ON t.term_id = tt.term_id)")
+				.Append(" ON b.kind = 1 AND t.term_id IN (");
+			args.Add(db.terms);
+			args.Add(db.term_taxonomy);
+			AppendIds(sql, args, pendingTerms);
+		}
+
+		var prepared = db.prepare(sql.ToString(), args);
+		if (prepared.IsFalse) return true;
+		// Read core's row objects directly. Leave wpdb's last_result untouched.
+		var rows = db.get_results(prepared, "OBJECT").AsArray();
+		if (db.__get("result").AsObject() is not mysqli_result result ||
+		    !Split(rows, result.field_count, columns, withTerms, out row, out var posts, out var terms)) return true;
+
+		if (posts.Count != 0)
+		{
+			update.Invoke(context, null, PhpValue.Create(PhpAlias.Create(posts)));
+			Seed(db.posts.ToString(context), posts);
+		}
+		if (terms is { Count: > 0 }) updateTerms.Invoke(context, null, terms);
+		_completed = true;
+		return true;
+	}
+
+	private static void AppendIds(StringBuilder sql, PhpArray args, PhpArray pending)
+	{
 		var first = true;
 		foreach (var pair in pending)
 		{
@@ -75,21 +118,7 @@ internal sealed partial class WpPostBatch(Context context, WpObjectCache cache, 
 			args.Add(pair.Value);
 			first = false;
 		}
-
-		var prepared = db.prepare(sql.Append(')').ToString(), args);
-		if (prepared.IsFalse) return true;
-		// Read core's row objects directly. Leave wpdb's last_result untouched.
-		var rows = db.get_results(prepared, "OBJECT").AsArray();
-		if (db.__get("result").AsObject() is not mysqli_result result ||
-		    !Split(rows, result.field_count, columns, out row, out var posts)) return true;
-
-		if (posts.Count != 0)
-		{
-			update.Invoke(context, null, PhpValue.Create(PhpAlias.Create(posts)));
-			Seed(db.posts.ToString(context), posts);
-		}
-		_completed = true;
-		return true;
+		sql.Append(')');
 	}
 
 	internal void Seed(string table, PhpArray posts)
@@ -148,35 +177,79 @@ internal sealed partial class WpPostBatch(Context context, WpObjectCache cache, 
 		return prior;
 	}
 
-	internal static bool Split(PhpArray rows, int fields, int columns, out PhpArray probe, out PhpArray posts)
+	internal static bool Split(PhpArray rows, int fields, int columns, bool withTerms,
+		out PhpArray probe, out PhpArray posts, out PhpArray terms)
 	{
-		probe = posts = null;
+		probe = posts = terms = null;
 		if (rows is not { Count: > 0 } || fields <= columns) return false;
 		var checks = new PhpArray(columns);
 		var objects = new PhpArray(rows.Count);
+		var taxonomy = withTerms ? new PhpArray() : null;
+		var seenTerms = withTerms ? new HashSet<long>() : null;
+		var marker = fields;
+		var sawPosts = false;
+		var sawTerms = false;
 		foreach (var item in rows)
 		{
-			// Duplicate field names (e.g. a custom posts column matching a probe
-			// alias) collapse in the row object. Never cache an incomplete post.
+			// t.term_id and tt.term_id are equal and collapse to a single field
+			// in wpdb's object. Any other collision would lose data.
 			if (item.Value.AsObject() is not stdClass record ||
-			    record.GetRuntimeFields() is not { } data || data.Count != fields)
+			    record.GetRuntimeFields() is not { } data || data.Count != fields - (withTerms ? 1 : 0))
 				return false;
-			var post = new PhpArray(fields - columns);
-			int index = 0;
+			var isTerm = false;
+			if (withTerms)
+			{
+				// Discover the boundary once. Both tables can have additional columns.
+				if (marker == fields)
+				{
+					marker = 0;
+					foreach (var pair in data)
+					{
+						if (pair.Key.String == TermMarker) break;
+						marker++;
+					}
+					if (marker <= columns || marker >= data.Count - 1) return false;
+				}
+				var kind = data[TermMarker].ToString();
+				if (kind is not ("0" or "1")) return false;
+				isTerm = kind == "1";
+			}
+			var obj = new PhpArray(isTerm ? data.Count - marker - 1 : marker - columns);
+			var index = 0;
 			foreach (var pair in data)
 			{
-				if (index++ >= columns) post[pair.Key] = pair.Value;
-				else if (checks.Count < columns) checks.Add(pair.Value);
+				if (index < columns)
+				{
+					if (checks.Count < columns) checks.Add(pair.Value);
+				}
+				else if (index == marker)
+				{
+					if (pair.Key.String != TermMarker) return false;
+				}
+				else if ((index > marker) == isTerm) obj[pair.Key] = pair.Value;
+				else if (!pair.Value.IsNull) return false;
+				index++;
 			}
-			if (!post.ContainsKey("ID")) return false;
-			if (post["ID"].IsNull)
+			if (isTerm)
 			{
-				if (rows.Count != 1) return false;
+				sawTerms = true;
+				if (!obj.ContainsKey("term_id") || !obj.ContainsKey("term_taxonomy_id")) return false;
+				if (obj["term_id"].IsNull) continue;
+				// Leave shared legacy IDs with multiple taxonomies to WordPress.
+				if (!seenTerms.Add(obj["term_id"].ToLong())) return false;
+				taxonomy.Add(PhpValue.FromClass(obj.AsStdClass()));
 			}
-			else objects.Add(PhpValue.FromClass(post.AsStdClass()));
+			else
+			{
+				sawPosts = true;
+				if (!obj.ContainsKey("ID") || obj["ID"].IsNull && !withTerms && rows.Count != 1) return false;
+				if (!obj["ID"].IsNull) objects.Add(PhpValue.FromClass(obj.AsStdClass()));
+			}
 		}
+		if (!sawPosts || withTerms != sawTerms) return false;
 		probe = checks;
 		posts = objects;
+		terms = taxonomy;
 		return true;
 	}
 }

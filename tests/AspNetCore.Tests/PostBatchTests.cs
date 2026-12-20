@@ -118,7 +118,7 @@ public class PostBatchTests
 		SharedObjectCacheTests.CreateBridge(context);
 		context.Include("", "wp-includes/post.php", once: true, throwOnError: true);
 		var rows = new PhpArray { Row(7, "first"), Row(8, "second") };
-		Assert.True(WpPostBatch.Split(rows, 6, 3, out var checks, out var posts));
+		Assert.True(WpPostBatch.Split(rows, 6, 3, false, out var checks, out var posts, out _));
 		Assert.Equal(6, rows[0].ToArray().Count);
 		Assert.Equal(3, checks.Count);
 		Assert.Equal("0", checks[0].String);
@@ -137,10 +137,80 @@ public class PostBatchTests
 	}
 
 	[Fact]
+	public void CombinedRowsKeepCoreObjectsSeparateAndRespectSubsequentEviction()
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		SharedObjectCacheTests.CreateBridge(context);
+		var rows = new PhpArray { Combined(true, 7), Combined(false, 7), Combined(true, 8) };
+		Assert.True(WpPostBatch.Split(rows, 10, 3, true, out var checks, out var posts, out var terms));
+		Assert.Equal(3, checks.Count);
+		Assert.Single(posts.Values);
+		Assert.Equal(2, terms.Count);
+		var post = posts[0].ToArray();
+		Assert.Equal(2, post.Count);
+		Assert.Equal("title", post["post_title"].String);
+		Assert.Equal(9, rows[0].ToArray().Count);
+
+		context.Call("update_term_cache", terms);
+		var term = context.Call("wp_cache_get", 7, "terms").ToArray();
+		Assert.Equal(3, term.Count);
+		Assert.Equal("name", term["name"].String);
+		Assert.Equal(107L, term["term_taxonomy_id"].ToLong());
+		context.Call("wp_cache_delete", 7, "terms");
+		var missing = context.Call("_get_non_cached_ids", new PhpArray { (PhpValue)7, (PhpValue)8 }, "terms").AsArray();
+		Assert.Single(missing.Values);
+		Assert.Equal(7L, missing[0].ToLong());
+	}
+
+	[Fact]
+	public void EmptySidesKeepChecksWithoutCreatingPhantomObjects()
+	{
+		var rows = new PhpArray { Combined(false, null), Combined(true, null) };
+		Assert.True(WpPostBatch.Split(rows, 10, 3, true, out var checks, out var posts, out var terms));
+		Assert.Equal("81", checks[1].String);
+		Assert.Empty(posts.Values);
+		Assert.Empty(terms.Values);
+	}
+
+	[Fact]
+	public void IncompleteOrAmbiguousBatchesLeaveBothCachesToCore()
+	{
+		var mixed = Combined(true, 7).ToArray();
+		mixed["ID"] = 42;
+		var collision = Combined(false, 7).ToArray();
+		collision.Remove("post_title");
+		foreach (var rows in new PhpArray[]
+		{
+			new() { Combined(false, 7) },
+			new() { Combined(true, 7) },
+			new() { Combined(false, 7), Combined(true, 9), Combined(true, 9) },
+			new() { Combined(false, 7), PhpValue.FromClass(mixed.ToObject()) },
+			new() { Combined(true, 7), PhpValue.FromClass(collision.ToObject()) }
+		})
+		{
+			Assert.False(WpPostBatch.Split(rows, 10, 3, true, out var checks, out var posts, out var terms));
+			Assert.Null(checks);
+			Assert.Null(posts);
+			Assert.Null(terms);
+		}
+	}
+
+	private static PhpValue Combined(bool term, long? id) => PhpValue.FromClass(new PhpArray
+	{
+		["p0"] = "0", ["t0"] = "81", ["slug0"] = PhpValue.Null,
+		["ID"] = !term && id.HasValue ? id.Value : PhpValue.Null,
+		["post_title"] = !term && id.HasValue ? "title" : PhpValue.Null,
+		["wp_batch_term"] = term ? "1" : "0",
+		["term_id"] = term && id.HasValue ? id.Value : PhpValue.Null,
+		["name"] = term && id.HasValue ? "name" : PhpValue.Null,
+		["term_taxonomy_id"] = term && id.HasValue ? 100 + id.Value : PhpValue.Null
+	}.ToObject());
+
+	[Fact]
 	public void DeletedPostsLeaveOneProbeAndNoCacheEntries()
 	{
 		var rows = new PhpArray { Row(PhpValue.Null, PhpValue.Null) };
-		Assert.True(WpPostBatch.Split(rows, 6, 3, out var checks, out var posts));
+		Assert.True(WpPostBatch.Split(rows, 6, 3, false, out var checks, out var posts, out _));
 		Assert.Equal(3, checks.Count);
 		Assert.Empty(posts.Values);
 	}
@@ -159,7 +229,7 @@ public class PostBatchTests
 			new() { PhpValue.FromClass(missingId.ToObject()) }, new() { Row(1, "first"), Row(PhpValue.Null, PhpValue.Null) }
 		})
 		{
-			Assert.False(WpPostBatch.Split(rows, 6, 3, out var checks, out var posts));
+			Assert.False(WpPostBatch.Split(rows, 6, 3, false, out var checks, out var posts, out _));
 			Assert.Null(posts);
 			Assert.Null(checks);
 		}

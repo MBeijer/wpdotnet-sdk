@@ -56,13 +56,13 @@ internal sealed class WpPostPriming : IWpPlugin
 
 			// Share a single pending batch between the first type probe, the first
 			// direct post read and the routing fallback.
-			var postBatch = commonPosts is { Length: > 1 } ? new WpPostBatch(context, cache, commonPosts) : null;
+			var postBatch = commonPosts is { Length: > 1 } ? new WpPostBatch(context, cache, commonPosts, commonTerms) : null;
 			if (postBatch != null)
 				app.AddFilter("init", new Action(postBatch.Observe), int.MinValue, 0);
 			if (hints != null)
 				new WpEmptyPostTypes(context, emptyTypes, hints, slugBatch, termBatch, postBatch).Register(app);
 
-			// Keep routing as the fallback and leave metadata and terms independent.
+			// Core rechecks for missing rows here, including terms evicted since the probe.
 			app.AddFilter("parse_request", new Action(() =>
 			{
 				postBatch?.StopObserving();
