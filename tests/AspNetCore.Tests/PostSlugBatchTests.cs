@@ -86,9 +86,8 @@ public class PostSlugBatchTests
 		using var context = Context.CreateConsole(string.Empty);
 		var app = SharedObjectCacheTests.CreateBridge(context);
 		var db = (wpdb)RuntimeHelpers.GetUninitializedObject(typeof(wpdb));
-		var batch = new WpPostSlugBatch(context, [], []);
-		Assert.True(batch.AllowsBatch(db));
+		Assert.True(WpPostPriming.AllowsBatch(context, db));
 		app.AddFilter(hook, new Func<PhpValue, PhpValue>(value => value));
-		Assert.False(batch.AllowsBatch(db));
+		Assert.False(WpPostPriming.AllowsBatch(context, db));
 	}
 }

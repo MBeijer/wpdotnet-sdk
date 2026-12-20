@@ -12,6 +12,7 @@ namespace PeachPied.WordPress.AspNetCore.Internal;
 internal sealed class WpPostPriming : IWpPlugin
 {
 	private const int MaxIds = 64;
+	private readonly WpLookupHistory<string> _emptyTypes = new();
 	private readonly WpLookupHistory<WpPostSlugBatch.Lookup> _slugs = new();
 	private readonly WpLookupHistory<long> _posts = new();
 	private readonly WpLookupHistory<long> _metadata = new();
@@ -37,6 +38,10 @@ internal sealed class WpPostPriming : IWpPlugin
 			var commonTerms = _terms.Observe(context, http, terms);
 			if (commonMetadata == null && commonPosts == null && commonTerms == null)
 				return ValueTask.CompletedTask;
+
+			var emptyTypes = new HashSet<string>(StringComparer.Ordinal);
+			if (_emptyTypes.Observe(context, http, emptyTypes) is { } hints)
+				new WpEmptyPostTypes(context, emptyTypes, hints).Register(app);
 
 			var slugs = new HashSet<WpPostSlugBatch.Lookup>();
 			var commonSlugs = _slugs.Observe(context, http, slugs);
@@ -114,6 +119,25 @@ internal sealed class WpPostPriming : IWpPlugin
 			context.GetDeclaredFunction("wp_using_ext_object_cache") is { } external && !external.Invoke(context, null).ToBoolean();
 
 		bool Enabled(string name) => context.TryGetConstant(name, out var value) && value.ToBoolean();
+	}
+
+	internal static bool AllowsBatch(Context context, wpdb db)
+	{
+		if (context.Globals["wp_filter"].AsArray() is not { } hooks || hooks.ContainsKey("all") ||
+		    hooks.ContainsKey("split_the_query") || hooks.ContainsKey("posts_request_ids")) return false;
+
+		// wpdb installs its own placeholder cleanup. Any other SQL filter needs
+		// to see each individual statement in its original form.
+		if (!hooks.ContainsKey("query")) return true;
+		if (hooks["query"].AsObject() is not WP_Hook hook || hook.callbacks.AsArray() is not { Count: 1 } groups ||
+		    groups[0].AsArray() is not { Count: 1 } callbacks) return false;
+		foreach (var pair in callbacks)
+		{
+			var callback = pair.Value.AsArray()?["function"].AsArray();
+			return callback != null && ReferenceEquals(callback[0].AsObject(), db) &&
+			       callback[1].ToString() == "remove_placeholder_escape";
+		}
+		return false;
 	}
 
 	private sealed class MetadataBatches

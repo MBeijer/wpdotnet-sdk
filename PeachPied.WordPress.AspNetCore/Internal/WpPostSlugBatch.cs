@@ -47,7 +47,7 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 		    !query.get("cache_results").ToBoolean() || query.get("fields").ToString() is not ("" or "all") ||
 		    context.Globals["wpdb"].AsObject() is not wpdb db || db.GetType() != typeof(wpdb) ||
 		    !TryParse(query.request.ToString(context), db.posts.ToString(context), out var lookup) ||
-		    !AllowsBatch(db) || context.Call("is_user_logged_in").ToBoolean())
+		    !WpPostPriming.AllowsBatch(context, db) || context.Call("is_user_logged_in").ToBoolean())
 			return posts;
 
 		if (requested.Count < MaxLookups) requested.Add(lookup);
@@ -94,25 +94,6 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 		}
 
 		return id == 0 ? new PhpArray() : new PhpArray { (PhpValue)id };
-	}
-
-	internal bool AllowsBatch(wpdb db)
-	{
-		if (context.Globals["wp_filter"].AsArray() is not { } hooks || hooks.ContainsKey("all") ||
-		    hooks.ContainsKey("split_the_query") || hooks.ContainsKey("posts_request_ids")) return false;
-
-		// wpdb installs its own placeholder cleanup. Any other SQL filter needs
-		// to see each individual statement in its original form.
-		if (!hooks.ContainsKey("query")) return true;
-		if (hooks["query"].AsObject() is not WP_Hook hook || hook.callbacks.AsArray() is not { Count: 1 } groups ||
-		    groups[0].AsArray() is not { Count: 1 } callbacks) return false;
-		foreach (var pair in callbacks)
-		{
-			var callback = pair.Value.AsArray()?["function"].AsArray();
-			return callback != null && ReferenceEquals(callback[0].AsObject(), db) &&
-			       callback[1].ToString() == "remove_placeholder_escape";
-		}
-		return false;
 	}
 
 	private static PhpArray Load(wpdb db, Lookup current, Lookup[] batch)

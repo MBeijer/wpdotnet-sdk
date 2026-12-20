@@ -1,0 +1,112 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
+using Pchp.Core;
+using PeachPied.WordPress.Standard;
+
+namespace PeachPied.WordPress.AspNetCore.Internal;
+
+/// <summary>Check recurring empty post lists together, using fresh existence checks per request.</summary>
+internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> requested, string[] hints)
+{
+	private const int MaxTypes = 16;
+	private const string OrderColumn = @"\k<table>\.(?:ID|post_date|post_name|post_title|post_author|post_modified|post_parent|menu_order|comment_count) (?:ASC|DESC)";
+	private readonly HashSet<string> _absent = new(StringComparer.Ordinal);
+	private string _lastChanged;
+
+	// Only plain list queries constrained to one type. Never replay a query or
+	// a status from a previous visitor. The probe checks every status instead.
+	[GeneratedRegex(@"\ASELECT\s+(?<table>[A-Za-z0-9_]+)\.\*\s+FROM\s+\k<table>\s+WHERE\s+1=1" +
+		@"\s+AND \k<table>\.post_type = '(?<type>[a-z0-9_-]{1,20})'" +
+		@"\s+AND \(\(\k<table>\.post_status = '[a-z0-9_-]{1,20}'(?: OR \k<table>\.post_status = '[a-z0-9_-]{1,20}'){0,15}\)\)" +
+		@"(?:\s+ORDER BY " + OrderColumn + "(?:, " + OrderColumn + @"){0,7})?\s*\z")]
+	private static partial Regex PostList();
+
+	internal static string GetTypeName(string sql, string table)
+	{
+		if (sql is not { Length: > 0 and <= 2048 }) return null;
+		var match = PostList().Match(sql);
+		return match.Success && match.Groups["table"].Value == table ? match.Groups["type"].Value : null;
+	}
+
+	public void Register(WpApp app)
+	{
+		app.AddFilter("posts_results", new Func<PhpValue, WP_Query, PhpValue>(Learn), int.MinValue, 2);
+		if (hints.Length is >= 2 and <= MaxTypes)
+			app.AddFilter("posts_pre_query", new Func<PhpValue, WP_Query, PhpValue>(Read), int.MaxValue, 2);
+	}
+
+	private bool Eligible(WP_Query query, out wpdb db, out string type)
+	{
+		type = null;
+		db = context.Globals["wpdb"].AsObject() as wpdb;
+		if (db?.GetType() != typeof(wpdb) || !query.get("no_found_rows").ToBoolean() ||
+		    !query.get("cache_results").ToBoolean() || query.get("suppress_filters").ToBoolean() ||
+		    query.get("fields").ToString() is not ("" or "all") || query.get("posts_per_page").ToLong() != -1 ||
+		    context.Globals["current_user"].AsObject() is not WP_User user || user.ID.ToLong() != 0)
+			return false;
+		type = GetTypeName(query.request.ToString(context), db.posts.ToString(context));
+		return type != null && WpPostPriming.AllowsBatch(context, db) && !context.Call("wp_using_ext_object_cache").ToBoolean();
+	}
+
+	private PhpValue Learn(PhpValue posts, WP_Query query)
+	{
+		// If another status has rows, a type-wide probe won't help this list.
+		if (posts.AsArray() is { Count: 0 } && requested.Count < MaxTypes && Eligible(query, out _, out var type) &&
+		    (_lastChanged == null || _absent.Contains(type) || Array.IndexOf(hints, type) < 0))
+			requested.Add(type);
+		return posts;
+	}
+
+	private PhpValue Read(PhpValue posts, WP_Query query)
+	{
+		if (!posts.IsNull || !Eligible(query, out var db, out var type))
+			return posts;
+
+		var changed = context.Call("wp_cache_get_last_changed", "posts").ToString(context);
+		return IsAbsent(type, changed, () => Probe(db)) ? new PhpArray() : posts;
+	}
+
+	internal bool IsAbsent(string type, string changed, Func<PhpArray> probe)
+	{
+		if (string.IsNullOrEmpty(changed) || hints.Length is < 2 or > MaxTypes || Array.IndexOf(hints, type) < 0)
+			return false;
+
+		// Invalidate the whole result on a write. If the read fails, let WordPress
+		// handle the original queries without retrying the probe for every type.
+		if (changed != _lastChanged)
+		{
+			_absent.Clear();
+			_lastChanged = changed;
+			var row = probe();
+			if (row == null || row.Count != hints.Length) return false;
+			for (var i = 0; i < hints.Length; i++)
+			{
+				var flag = row[i].ToString(context);
+				if (flag is not ("0" or "1"))
+				{
+					_absent.Clear();
+					return false;
+				}
+				if (flag == "0") _absent.Add(hints[i]);
+			}
+		}
+		return _absent.Contains(type);
+	}
+
+	private PhpArray Probe(wpdb db)
+	{
+		var sql = new StringBuilder("SELECT ");
+		var args = new PhpArray();
+		for (var i = 0; i < hints.Length; i++)
+		{
+			if (i != 0) sql.Append(", ");
+			sql.Append("EXISTS (SELECT 1 FROM %i WHERE post_type = %s) AS p").Append(i);
+			args.Add(db.posts);
+			args.Add(hints[i]);
+		}
+		var prepared = db.prepare(sql.ToString(), args);
+		return prepared.IsFalse ? null : db.get_row(prepared, "ARRAY_N", 0).AsArray();
+	}
+}

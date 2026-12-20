@@ -249,6 +249,12 @@ misses live only for that request and expire when WordPress changes
 the posts cache timestamp. Additional conditions, pagination counts,
 custom database implementations or SQL filters keep the normal query path.
 
+For recurring empty post lists, the SDK remembers up to 16 post type
+names per path. When at least two types recur, one database call checks
+whether any posts of those types exist, regardless of status. WordPress
+still runs the original list query for any type with rows. Empty results
+expire at the end of the request or when the posts cache timestamp changes.
+
 `WordPress:EnableOptionPriming` is opt-in. It batches option names for
 the current path and falls back to names observed on consecutive visits
 to the same host. When two consecutive samples for a path contain the
