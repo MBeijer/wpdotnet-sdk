@@ -9,7 +9,7 @@ namespace PeachPied.WordPress.AspNetCore.Internal;
 
 /// <summary>Recognize unsatisfiable post queries and batch fresh checks for recurring empty post types.</summary>
 internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> requested, string[] hints,
-	WpPostSlugBatch slugs = null, WpTermLookupBatch terms = null)
+	WpPostSlugBatch slugs = null, WpTermLookupBatch terms = null, WpPostBatch postBatch = null)
 {
 	private const int MaxTypes = 16;
 	private const string TypeFilter = @"\s+AND \k<table>\.post_type = '(?<type>[a-z0-9_-]{1,20})'";
@@ -148,6 +148,11 @@ internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> 
 		}
 		if (includeTerms) terms.AppendColumns(sql, args, db);
 		joined?.AppendColumns(sql, args, db.posts);
+		if (postBatch != null)
+		{
+			var count = hints.Length + (includeTerms ? terms.Count : 0) + (joined?.Count ?? 0);
+			if (postBatch.TryJoin(db, sql, args, count, out var row)) return row;
+		}
 		var prepared = db.prepare(sql.ToString(), args);
 		return prepared.IsFalse ? null : db.get_row(prepared, "ARRAY_N", 0).AsArray();
 	}

@@ -47,52 +47,29 @@ internal sealed class WpPostPriming : IWpPlugin
 			var commonLookups = _termLookups.Observe(context, http, termLookups);
 			var termBatch = commonLookups == null ? null : new WpTermLookupBatch(context, termLookups, commonLookups);
 			var emptyTypes = new HashSet<string>(StringComparer.Ordinal);
-			if (_emptyTypes.Observe(context, http, emptyTypes) is { } hints)
-				new WpEmptyPostTypes(context, emptyTypes, hints, slugBatch, termBatch).Register(app);
+			var hints = _emptyTypes.Observe(context, http, emptyTypes);
 
 			var termMeta = new MetadataBatches();
 			var commentMeta = new MetadataBatches();
 			var commonTermMeta = _termMeta.Observe(context, http, termMeta.LaterIds);
 			var commonCommentMeta = _commentMeta.Observe(context, http, commentMeta.LaterIds);
 
-			// A plugin can read a post during init, before the main request is parsed.
-			// Move the existing post batch forward only on demand for a known ID.
-			Action<string, long> earlyRead = null;
-			if (commonPosts is { Length: > 1 })
-			{
-				earlyRead = (group, id) =>
-				{
-					if (group != "posts" || Array.IndexOf(commonPosts, id) < 0) return;
-
-					// The prime itself checks the object cache. Detach first so these
-					// checks cannot recurse or teach the next request their own hints.
-					cache.ObserveObjectRead = null;
-					earlyRead = null;
-					if (context.Globals["current_user"].AsObject() is WP_User user && user.ID.ToLong() == 0 &&
-					    context.Globals["wpdb"].AsObject() is wpdb db && db.GetType() == typeof(wpdb) &&
-					    AllowsBatch(context, db) && CanPrime() && ReferenceEquals(cache, context.Globals["wp_object_cache"].AsObject()))
-						PrimePosts();
-				};
-				app.AddFilter("init", new Action(() => cache.ObserveObjectRead ??= earlyRead), int.MinValue, 0);
-			}
-
-			void PrimePosts()
-			{
-				if (commonPosts is not { Length: > 1 }) return;
-				context.GetDeclaredFunction("_prime_post_caches")?.Invoke(context, null, Ids(commonPosts), false, false);
-				commonPosts = null;
-			}
+			// Share a single pending batch between the first type probe, the first
+			// direct post read and the routing fallback.
+			var postBatch = commonPosts is { Length: > 1 } ? new WpPostBatch(context, cache, commonPosts) : null;
+			if (postBatch != null)
+				app.AddFilter("init", new Action(postBatch.Observe), int.MinValue, 0);
+			if (hints != null)
+				new WpEmptyPostTypes(context, emptyTypes, hints, slugBatch, termBatch, postBatch).Register(app);
 
 			// Keep routing as the fallback and leave metadata and terms independent.
 			app.AddFilter("parse_request", new Action(() =>
 			{
-				if (earlyRead != null && ReferenceEquals(cache.ObserveObjectRead, earlyRead))
-					cache.ObserveObjectRead = null;
-				earlyRead = null;
-				if (cache.ObserveObjectRead != null || !CanPrime() ||
+				postBatch?.StopObserving();
+				if (cache.ObserveObjectRead != null || !CanPrime(context) ||
 				    !ReferenceEquals(cache, context.Globals["wp_object_cache"].AsObject())) return;
 
-				PrimePosts();
+				postBatch?.Prime();
 				if (commonMetadata is { Length: > 1 })
 					context.GetDeclaredFunction("update_postmeta_cache")?.Invoke(context, null, Ids(commonMetadata));
 				if (commonTerms is { Length: > 1 })
@@ -132,7 +109,7 @@ internal sealed class WpPostPriming : IWpPlugin
 			// Without the object-cache decorator only metadata reads are observable.
 			app.AddFilter("template_redirect", new Action(() =>
 			{
-				if (!CanPrime() || context.GetDeclaredFunction("_prime_post_caches") is not { } prime) return;
+				if (!CanPrime(context) || context.GetDeclaredFunction("_prime_post_caches") is not { } prime) return;
 				if (commonMetadata.Length > 1)
 					prime.Invoke(context, null, Ids(commonMetadata), false, true);
 
@@ -146,12 +123,12 @@ internal sealed class WpPostPriming : IWpPlugin
 		}
 		return ValueTask.CompletedTask;
 
-		bool CanPrime() =>
-			context.GetDeclaredFunction("is_user_logged_in") is { } loggedIn && !loggedIn.Invoke(context, null).ToBoolean() &&
-			context.GetDeclaredFunction("wp_using_ext_object_cache") is { } external && !external.Invoke(context, null).ToBoolean();
-
 		bool Enabled(string name) => context.TryGetConstant(name, out var value) && value.ToBoolean();
 	}
+
+	internal static bool CanPrime(Context context) =>
+		context.GetDeclaredFunction("is_user_logged_in") is { } loggedIn && !loggedIn.Invoke(context, null).ToBoolean() &&
+		context.GetDeclaredFunction("wp_using_ext_object_cache") is { } external && !external.Invoke(context, null).ToBoolean();
 
 	internal static bool AllowsBatch(Context context, wpdb db)
 	{
@@ -195,7 +172,7 @@ internal sealed class WpPostPriming : IWpPlugin
 		}
 	}
 
-	private static PhpArray Ids(long[] values)
+	internal static PhpArray Ids(long[] values)
 	{
 		var ids = new PhpArray(values.Length);
 		foreach (var value in values) ids.Add((PhpValue)value);
