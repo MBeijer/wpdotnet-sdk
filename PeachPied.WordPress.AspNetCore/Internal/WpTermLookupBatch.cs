@@ -16,6 +16,23 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 	private string _lastChanged;
 	private long[] _ids;
 	private bool _loading;
+	private wpdb _database;
+	private string _termsTable, _taxonomyTable;
+	internal int Count => hints.Length;
+
+	internal string PrepareJoin(wpdb db)
+	{
+		if (_loading || _lastChanged != null || hints.Length is < 1 or > MaxLookups ||
+		    !db.terms.IsString(out var terms) || string.IsNullOrEmpty(terms) ||
+		    !db.term_taxonomy.IsString(out var taxonomy) || string.IsNullOrEmpty(taxonomy)) return null;
+		// Posts and terms have independent invalidation keys, even when read in one statement.
+		var salt = context.Call("wp_cache_get_last_changed", "terms").ToString(context);
+		if (string.IsNullOrEmpty(salt)) return null;
+		_database = db;
+		_termsTable = terms;
+		_taxonomyTable = taxonomy;
+		return salt;
+	}
 
 	// An optional LIMIT 1 is equivalent only for zero or one matching rows.
 	// Retain the lookup keys, never SQL or results from a previous request.
@@ -50,7 +67,9 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 			return terms;
 
 		if (requested.Count < MaxLookups) requested.Add(lookup);
-		if (hints.Length < 2) return terms;
+		if (hints.Length < 2 && _ids == null) return terms;
+		if (_database != null && (!ReferenceEquals(db, _database) || _termsTable != db.terms.ToString(context) ||
+		    _taxonomyTable != db.term_taxonomy.ToString(context))) return terms;
 		var changed = context.Call("wp_cache_get_last_changed", "terms").ToString(context);
 		var id = Resolve(lookup, changed, () => Load(db));
 		if (id < 0) return terms;
@@ -70,37 +89,48 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 	// -1 delegates to core, 0 is a verified miss, and positive values are term IDs.
 	internal long Resolve(Lookup lookup, string changed, Func<PhpArray> load)
 	{
-		if (hints.Length is < 2 or > MaxLookups || string.IsNullOrEmpty(changed)) return -1;
+		if (hints.Length is < 1 or > MaxLookups || string.IsNullOrEmpty(changed)) return -1;
 		var index = Array.IndexOf(hints, lookup);
 		if (index < 0) return -1;
 		if (changed != _lastChanged)
 		{
 			_ids = null;
 			_lastChanged = changed;
+			// A lone lookup only saves a round trip when included in the posts probe.
+			if (hints.Length == 1) return -1;
 			_loading = true;
 			PhpArray row;
 			try { row = load(); }
 			finally { _loading = false; }
 			if (row == null || row.Count != hints.Length) return -1;
-			var ids = new long[hints.Length];
-			for (var i = 0; i < ids.Length; i++)
-			{
-				if (!row.ContainsKey(i) || !long.TryParse(row[i].ToString(context), NumberStyles.AllowLeadingSign,
-				    CultureInfo.InvariantCulture, out ids[i]) || ids[i] < -1)
-					return -1;
-			}
-			_ids = ids;
+			_ids = ReadIds(row, 0);
 		}
 		return _ids == null ? -1 : _ids[index];
 	}
 
-	private PhpArray Load(wpdb db)
+	internal long[] ReadIds(PhpArray row, int offset)
 	{
-		var sql = new StringBuilder("SELECT ");
-		var args = new PhpArray();
+		var ids = new long[hints.Length];
+		for (var i = 0; i < ids.Length; i++)
+		{
+			if (!row.ContainsKey(offset + i) || !long.TryParse(row[offset + i].ToString(context),
+			    NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out ids[i]) || ids[i] < -1)
+				return null;
+		}
+		return ids;
+	}
+
+	internal void Seed(long[] ids, string changed)
+	{
+		_lastChanged = changed;
+		_ids = ids;
+	}
+
+	internal void AppendColumns(StringBuilder sql, PhpArray args, wpdb db)
+	{
 		for (var i = 0; i < hints.Length; i++)
 		{
-			if (i != 0) sql.Append(", ");
+			if (args.Count != 0) sql.Append(", ");
 			var key = hints[i];
 			sql.Append("(SELECT CASE WHEN COUNT(*) > 1 THEN -1 ELSE COALESCE(MIN(t.term_id), 0) END ")
 				.Append("FROM %i AS t INNER JOIN %i AS tt ON t.term_id = tt.term_id ")
@@ -112,6 +142,13 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 			args.Add(key.Field);
 			args.Add(key.Value);
 		}
+	}
+
+	private PhpArray Load(wpdb db)
+	{
+		var sql = new StringBuilder("SELECT ");
+		var args = new PhpArray();
+		AppendColumns(sql, args, db);
 		var prepared = db.prepare(sql.ToString(), args);
 		return prepared.IsFalse ? null : db.get_row(prepared, "ARRAY_N", 0).AsArray();
 	}

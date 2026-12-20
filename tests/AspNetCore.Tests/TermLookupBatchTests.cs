@@ -89,7 +89,51 @@ public class TermLookupBatchTests
 	}
 
 	[Fact]
-	public void CoreStillFiltersEachTermAndKeepsControlWhenTheRequestChanges()
+	public void CombinedProbeUsesIndependentPostAndTermGenerations()
+	{
+		using var context = Context.CreateEmpty();
+		var first = new Lookup("topic", "slug", "example");
+		var missing = first with { Value = "missing" };
+		var ambiguous = new Lookup("tag", "name", "Repeated");
+		var terms = new WpTermLookupBatch(context, [], [first, missing, ambiguous]);
+		var slug = new WpPostSlugBatch.Lookup("page", "one", "site_posts.ID ASC");
+		var slugs = new WpPostSlugBatch(context, [], [slug]);
+		var posts = new WpEmptyPostTypes(context, [], ["article", "page"], slugs, terms);
+		Assert.True(posts.IsAbsent("article", "p1", () => new PhpArray { 0, 1, "41", 0, -1, 55 }, slugs, "t1"));
+		PhpArray Unexpected() => throw new InvalidOperationException();
+		Assert.Equal(55, slugs.Resolve(slug, "p1", _ => Unexpected()).AsArray()[0].ToLong());
+		Assert.Equal(41, terms.Resolve(first, "t1", Unexpected));
+		Assert.Equal(0, terms.Resolve(missing, "t1", Unexpected));
+		Assert.Equal(-1, terms.Resolve(ambiguous, "t1", Unexpected));
+		Assert.False(posts.IsAbsent("article", "p2", () => new PhpArray { 1, 1 }));
+		Assert.Equal(41, terms.Resolve(first, "t1", Unexpected));
+		Assert.Equal(42, terms.Resolve(missing, "t2", () => new PhpArray { 0, 42, 43 }));
+		Assert.Equal(0, terms.Resolve(first, "t2", Unexpected));
+		Assert.False(posts.IsAbsent("article", "p2", Unexpected));
+	}
+
+	[Fact]
+	public void InvalidJoinedColumnsDiscardAllThreeGroups()
+	{
+		using var context = Context.CreateEmpty();
+		var first = new Lookup("topic", "slug", "example");
+		var slug = new WpPostSlugBatch.Lookup("page", "one", "site_posts.ID ASC");
+		foreach (var row in new PhpArray[] { new() { 0, 1, 41 }, new() { 0, 1, 41, 55, 56 },
+			         new() { 0, "bad", 41, 55 }, new() { 0, 1, -2, 55 }, new() { 0, 1, 41, "bad" } })
+		{
+			var terms = new WpTermLookupBatch(context, [], [first]);
+			var slugs = new WpPostSlugBatch(context, [], [slug]);
+			var posts = new WpEmptyPostTypes(context, [], ["article", "page"], slugs, terms);
+			Assert.False(posts.IsAbsent("article", "p1", () => row, slugs, "t1"));
+			Assert.Equal(-1, terms.Resolve(first, "t1", () => throw new InvalidOperationException()));
+			Assert.True(slugs.Resolve(slug, "p1", _ => throw new InvalidOperationException()).IsNull);
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void CoreStillFiltersEachTermAndKeepsControlWhenTheRequestChanges(bool joined)
 	{
 		using var context = Context.CreateConsole(string.Empty);
 		var app = SharedObjectCacheTests.CreateBridge(context);
@@ -109,10 +153,18 @@ public class TermLookupBatchTests
 		var item = new PhpArray { ["term_id"] = 41, ["taxonomy"] = "topic", ["filter"] = "raw" }.ToObject();
 		context.Call("wp_cache_set", 41, PhpValue.FromClass(item), "terms");
 		var first = new Lookup("topic", "slug", "example");
-		var batch = new WpTermLookupBatch(context, [], [first, first with { Value = "another" }]);
+		var batch = new WpTermLookupBatch(context, [], joined ? [first] : [first, first with { Value = "another" }]);
 		batch.Register(app);
 		var salt = context.Call("wp_cache_get_last_changed", "terms").ToString(context);
-		Assert.Equal(41, batch.Resolve(first, salt, () => new PhpArray { 41, 0 }));
+		if (joined)
+		{
+			var posts = new WpEmptyPostTypes(context, [], ["article", "page"], terms: batch);
+			Assert.Equal(salt, batch.PrepareJoin(db));
+			Assert.True(posts.IsAbsent("article", "p1", () => new PhpArray { 0, 1, 41 }, termSalt: salt));
+			Assert.Null(batch.PrepareJoin(db));
+		}
+		else
+			Assert.Equal(41, batch.Resolve(first, salt, () => new PhpArray { 41, 0 }));
 		int calls = 0;
 		app.AddFilter("get_term", new Func<WP_Term, WP_Term>(term =>
 		{
@@ -131,6 +183,16 @@ public class TermLookupBatchTests
 		context.Call("wp_using_ext_object_cache", true);
 		Assert.True(Read().IsNull);
 		context.Call("wp_using_ext_object_cache", false);
+		if (joined)
+		{
+			db.terms = "other_terms";
+			query.request = Query.Replace("site_terms", "other_terms");
+			Assert.True(Read().IsNull);
+			db.terms = "site_terms";
+			query.request = Query;
+			context.Call("wp_cache_set", "last_changed", "changed", "terms");
+			Assert.True(Read().IsNull);
+		}
 		app.AddFilter("query", new Func<PhpValue, PhpValue>(value => value));
 		Assert.True(Read().IsNull);
 		Assert.Equal(2, calls);
