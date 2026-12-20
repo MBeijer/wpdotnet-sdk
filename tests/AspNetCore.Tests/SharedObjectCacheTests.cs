@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Pchp.Core;
 using PeachPied.WordPress.AspNetCore;
+using PeachPied.WordPress.AspNetCore.Internal;
 using PeachPied.WordPress.Standard;
 using Xunit;
 
@@ -70,6 +72,33 @@ public sealed class SharedObjectCacheTests : IDisposable
 		Assert.True(_cache.TryGet("options", "alloptions", out _));
 		Assert.Equal("blue4", _context.Call("get_option", "colour").String);
 		Assert.Equal(4, observations);
+	}
+
+	[Fact]
+	public void BulkOptionReadsReportHitsAndMissesWithoutChangingCoreResults()
+	{
+		Assert.True(_bridge.UseSharedObjectCache(_cache));
+		var cache = Assert.IsType<WpObjectCache>(_context.Globals["wp_object_cache"].AsObject());
+		var keys = new PhpArray { "colour", "size" };
+		_context.Call("wp_cache_set", "colour", "red", "options");
+		var observed = new List<string>();
+		cache.ObserveBulkOption = observed.Add;
+
+		_context.Call("wp_cache_get_multiple", keys, "terms");
+		_context.Call("wp_cache_get_multiple", keys, "options", true);
+		_context.Call("wp_cache_get", "colour", "options");
+		Assert.Empty(observed);
+
+		var result = _context.Call("wp_cache_get_multiple", keys, "options").AsArray();
+		Assert.Equal("red", result["colour"].String);
+		Assert.True(result["size"].IsFalse);
+		Assert.Equal(new[] { "colour", "size" }, observed);
+
+		_context.Call("wp_cache_set", "size", "large", "options");
+		_context.Call("wp_cache_delete", "colour", "options");
+		result = _context.Call("wp_cache_get_multiple", keys, "options").AsArray();
+		Assert.True(result["colour"].IsFalse);
+		Assert.Equal("large", result["size"].String);
 	}
 
 	[Fact]

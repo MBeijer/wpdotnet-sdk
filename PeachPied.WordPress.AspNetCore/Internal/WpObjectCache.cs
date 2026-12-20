@@ -15,6 +15,7 @@ internal sealed class WpObjectCache : WP_Object_Cache
 
 	private readonly WP_Object_Cache _inner;
 	private readonly IWpAppCache _cache;
+	internal System.Action<string> ObserveBulkOption { get; set; }
 
 	public WpObjectCache(Context context, WP_Object_Cache inner, IWpAppCache cache) : base(context)
 	{
@@ -51,6 +52,21 @@ internal sealed class WpObjectCache : WP_Object_Cache
 		var result = _inner.get(key, group, force, found);
 		if (found.Value.ToBoolean()) _cache.Store(bucket, id, result);
 		return result;
+	}
+
+	public override PhpValue get_multiple(PhpValue keys, [DefaultValue(nameof(DefaultGroup))] PhpValue group,
+		[DefaultValue(nameof(Disabled))] PhpValue force)
+	{
+		// Core primes options through bulk lookups, bypassing the pre_option filter.
+		if (ObserveBulkOption is { } observe && !force.ToBoolean() &&
+		    group.GetValue().IsString(out var name) && name == "options" && keys.AsArray() is { } list)
+		{
+			foreach (var pair in list)
+				if (pair.Value.GetValue().IsString(out var key))
+					observe(key);
+		}
+
+		return base.get_multiple(keys, group, force);
 	}
 
 	private PhpValue Changed(PhpValue key, PhpValue group, PhpValue result)

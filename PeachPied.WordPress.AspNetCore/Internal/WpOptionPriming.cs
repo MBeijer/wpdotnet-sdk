@@ -34,16 +34,28 @@ internal sealed class WpOptionPriming : IWpPlugin
 
 		// WordPress skips options already autoloaded and handles both hits and
 		// misses. Its ordinary option filters and write invalidation still apply.
-		var names = new HashSet<string>(StringComparer.Ordinal);
-		var route = _routes.Observe(context, http, names);
+		var routeNames = new HashSet<string>(StringComparer.Ordinal);
+		var route = _routes.Observe(context, http, routeNames);
 		var keys = route is { Length: > 1 } ? route : Volatile.Read(ref _observations).Common;
 		if (keys.Length > 1)
 			prime.Invoke(context, null, new PhpArray(keys));
 
+		// Only learn from demand after our own prime. Keep bulk hints out of the
+		// site-wide fallback, since they can include route-specific option names.
+		var names = routeNames;
+		if (route != null && context.Globals["wp_object_cache"].AsObject() is WpObjectCache cache)
+		{
+			names = new HashSet<string>(StringComparer.Ordinal);
+			cache.ObserveBulkOption = name => Record(routeNames, name);
+		}
+
 		app.AddFilter("pre_option", new Func<PhpValue, string, PhpValue>((value, name) =>
 		{
-			if (value.IsFalse && names.Count < MaxNames && name is { Length: > 0 and <= 191 })
-				names.Add(name);
+			if (value.IsFalse)
+			{
+				Record(names, name);
+				if (names != routeNames) Record(routeNames, name);
+			}
 
 			return value;
 		}), int.MaxValue, 2);
@@ -60,5 +72,11 @@ internal sealed class WpOptionPriming : IWpPlugin
 		return ValueTask.CompletedTask;
 
 		bool Enabled(string name) => context.TryGetConstant(name, out var value) && value.ToBoolean();
+
+		static void Record(HashSet<string> target, string name)
+		{
+			if (target.Count < MaxNames && name is { Length: > 0 and <= 191 })
+				target.Add(name);
+		}
 	}
 }
