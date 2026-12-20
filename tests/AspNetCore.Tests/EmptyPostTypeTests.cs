@@ -16,6 +16,67 @@ public class EmptyPostTypeTests
 		ORDER BY demo_posts.post_date DESC, demo_posts.ID ASC
 		""";
 
+	private const string NoTerms = """
+		SELECT   demo_posts.ID
+			FROM demo_posts
+			WHERE 1=1 AND (
+				0 = 1
+			) AND demo_posts.post_type = 'page' AND ((demo_posts.post_status = 'publish'))
+			GROUP BY demo_posts.ID ORDER BY demo_posts.post_date DESC LIMIT 0, 1
+		""";
+
+	[Fact]
+	public void OnlyAConjunctiveFalsePredicateProvesTheSelectionEmpty()
+	{
+		Assert.True(WpEmptyPostTypes.CannotMatch(NoTerms, "demo_posts"));
+		Assert.True(WpEmptyPostTypes.CannotMatch(Sql.Replace("1=1", "1=1 AND ( 0 = 1 )"), "demo_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms, "another_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms.Replace("0 = 1", "0 = 1 OR 1 = 1"), "demo_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms.Replace("1=1 AND", "1=1 OR"), "demo_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms.Replace("0 = 1", "demo_posts.post_title = '0 = 1'"), "demo_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms.Replace("SELECT   demo_posts.ID", "SELECT COUNT(*)"), "demo_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms + " UNION SELECT 1", "demo_posts"));
+		Assert.False(WpEmptyPostTypes.CannotMatch(NoTerms + " FOR UPDATE", "demo_posts"));
+	}
+
+	[Fact]
+	public void EmptySelectionDoesNotNeedHistoryOrMarkThePostTypeEmpty()
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		var app = SharedObjectCacheTests.CreateBridge(context);
+		var user = (WP_User)RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+		user.ID = 0;
+		context.Globals["current_user"] = PhpValue.FromClass(user);
+		var db = (wpdb)RuntimeHelpers.GetUninitializedObject(typeof(wpdb));
+		db.posts = "demo_posts";
+		context.Globals["wpdb"] = PhpValue.FromClass(db);
+		var query = new WP_Query(context);
+		query.request = NoTerms;
+		query.set("no_found_rows", true);
+		query.set("cache_results", true);
+		var requested = new HashSet<string>();
+		new WpEmptyPostTypes(context, requested, []).Register(app);
+		PhpValue Read(PhpValue posts) =>
+			context.Call("apply_filters", "posts_pre_query", posts, PhpValue.FromClass(query));
+
+		Assert.Equal(42, Read(new PhpArray { 42 }).AsArray()[0].ToLong());
+		var empty = Read(PhpValue.Null);
+		Assert.Empty(empty.AsArray().Values);
+		context.Call("apply_filters", "posts_results", empty, PhpValue.FromClass(query));
+		Assert.Empty(requested);
+		query.request = NoTerms.Replace("0 = 1", "1 = 1");
+		Assert.True(Read(PhpValue.Null).IsNull);
+		query.request = NoTerms;
+		query.set("no_found_rows", false);
+		Assert.True(Read(PhpValue.Null).IsNull);
+		query.set("no_found_rows", true);
+		user.ID = 1;
+		Assert.True(Read(PhpValue.Null).IsNull);
+		user.ID = 0;
+		app.AddFilter("query", new Func<PhpValue, PhpValue>(value => value));
+		Assert.True(Read(PhpValue.Null).IsNull);
+	}
+
 	[Fact]
 	public void RequiresOneTypeOnTheCurrentPostsTable()
 	{
