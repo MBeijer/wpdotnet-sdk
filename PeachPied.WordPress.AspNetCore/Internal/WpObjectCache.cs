@@ -16,6 +16,7 @@ internal sealed class WpObjectCache : WP_Object_Cache
 	private readonly WP_Object_Cache _inner;
 	private readonly IWpAppCache _cache;
 	internal System.Action<string> ObserveBulkOption { get; set; }
+	internal System.Action<string, long> ObserveObjectRead { get; set; }
 
 	public WpObjectCache(Context context, WP_Object_Cache inner, IWpAppCache cache) : base(context)
 	{
@@ -39,7 +40,14 @@ internal sealed class WpObjectCache : WP_Object_Cache
 
 		var bucket = Group(group);
 		var id = key.ToIntStringKey();
-		if (force.ToBoolean())
+		var forced = force.ToBoolean();
+		// Bulk reads also pass through get. Count hits as demand so a successful
+		// prime doesn't cause the following request to forget those IDs.
+		if (ObserveObjectRead is { } observe && !forced && id.IsInteger && id.Integer > 0 &&
+		    bucket.String is "posts" or "post_meta" or "terms")
+			observe(bucket.String, id.Integer);
+
+		if (forced)
 			_cache.Remove(bucket, id);
 		else if (_cache.TryGet(bucket, id, out var hit))
 		{

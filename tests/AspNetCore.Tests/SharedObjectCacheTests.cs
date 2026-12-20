@@ -102,6 +102,32 @@ public sealed class SharedObjectCacheTests : IDisposable
 	}
 
 	[Fact]
+	public void ObjectReadsIncludeBulkMissesAndWarmHitsButExcludeForcedReads()
+	{
+		Assert.True(_bridge.UseSharedObjectCache(_cache));
+		var cache = Assert.IsType<WpObjectCache>(_context.Globals["wp_object_cache"].AsObject());
+		var reads = new List<(string, long)>();
+		_context.Call("wp_cache_set", 7, "post", "posts");
+		cache.ObserveObjectRead = (group, id) => reads.Add((group, id));
+
+		var values = _context.Call("wp_cache_get_multiple", new PhpArray { 7, 8 }, "posts").AsArray();
+		Assert.Equal("post", values[7].String);
+		Assert.True(values[8].IsFalse);
+		Assert.Equal("post", _context.Call("wp_cache_get", 7, "posts").String);
+		_context.Call("wp_cache_get", "7", "post_meta");
+		_context.Call("wp_cache_get", 7, "terms");
+
+		_context.Call("wp_cache_get", 7, "posts", true);
+		_context.Call("wp_cache_get_multiple", new PhpArray { 7, 8 }, "terms", true);
+		_context.Call("wp_cache_get", "last_changed", "posts");
+		_context.Call("wp_cache_get", -1, "post_meta");
+		_context.Call("wp_cache_get", 9, "users");
+		_context.Call("wp_cache_set", 10, "new", "posts");
+		_context.Call("wp_cache_delete", 7, "posts");
+		Assert.Equal(new[] { ("posts", 7L), ("posts", 8L), ("posts", 7L), ("post_meta", 7L), ("terms", 7L) }, reads);
+	}
+
+	[Fact]
 	public void BulkUpdatesAndFlushesCannotLeaveStaleRows()
 	{
 		Assert.True(_bridge.UseSharedObjectCache(_cache));

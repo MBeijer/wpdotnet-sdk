@@ -135,7 +135,7 @@ public class WordPressConfig
 	/// <summary>Share built-in WordPress object-cache reads with the scoped C# bridge.</summary>
 	public bool EnableSharedObjectCache { get; set; } = true;
 
-	/// <summary>Batch recurring anonymous post and metadata reads within each request.</summary>
+	/// <summary>Batch recurring anonymous post, post metadata and term reads within each request.</summary>
 	public bool EnablePostPriming { get; set; } = true;
 
 	/// <summary>
