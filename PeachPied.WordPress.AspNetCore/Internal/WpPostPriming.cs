@@ -40,12 +40,13 @@ internal sealed class WpPostPriming : IWpPlugin
 			if (commonMetadata == null && commonPosts == null && commonTerms == null)
 				return ValueTask.CompletedTask;
 
-			var emptyTypes = new HashSet<string>(StringComparer.Ordinal);
-			if (_emptyTypes.Observe(context, http, emptyTypes) is { } hints)
-				new WpEmptyPostTypes(context, emptyTypes, hints).Register(app);
-
 			var slugs = new HashSet<WpPostSlugBatch.Lookup>();
 			var commonSlugs = _slugs.Observe(context, http, slugs);
+			var slugBatch = commonSlugs == null ? null : new WpPostSlugBatch(context, slugs, commonSlugs);
+			var emptyTypes = new HashSet<string>(StringComparer.Ordinal);
+			if (_emptyTypes.Observe(context, http, emptyTypes) is { } hints)
+				new WpEmptyPostTypes(context, emptyTypes, hints, slugBatch).Register(app);
+
 			var termLookups = new HashSet<WpTermLookupBatch.Lookup>();
 			var commonLookups = _termLookups.Observe(context, http, termLookups);
 			var termMeta = new MetadataBatches();
@@ -121,8 +122,7 @@ internal sealed class WpPostPriming : IWpPlugin
 					};
 					if (requested is { Count: < MaxIds }) requested.Add(id);
 				};
-				if (commonSlugs != null)
-					new WpPostSlugBatch(context, slugs, commonSlugs).Register(app);
+				slugBatch?.Register(app);
 				if (commonLookups != null)
 					new WpTermLookupBatch(context, termLookups, commonLookups).Register(app);
 			}), int.MaxValue, 0);

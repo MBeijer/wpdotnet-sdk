@@ -8,7 +8,8 @@ using PeachPied.WordPress.Standard;
 namespace PeachPied.WordPress.AspNetCore.Internal;
 
 /// <summary>Recognize unsatisfiable post queries and batch fresh checks for recurring empty post types.</summary>
-internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> requested, string[] hints)
+internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> requested, string[] hints,
+	WpPostSlugBatch slugs = null)
 {
 	private const int MaxTypes = 16;
 	private const string TypeFilter = @"\s+AND \k<table>\.post_type = '(?<type>[a-z0-9_-]{1,20})'";
@@ -92,10 +93,12 @@ internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> 
 			return posts;
 
 		var changed = context.Call("wp_cache_get_last_changed", "posts").ToString(context);
-		return IsAbsent(type, changed, () => Probe(db)) ? new PhpArray() : posts;
+		// Share the first posts probe only. After a write each group reloads on demand.
+		var joined = _lastChanged == null && slugs != null && slugs.CanJoin(db.posts.ToString(context)) ? slugs : null;
+		return IsAbsent(type, changed, () => Probe(db, joined), joined) ? new PhpArray() : posts;
 	}
 
-	internal bool IsAbsent(string type, string changed, Func<PhpArray> probe)
+	internal bool IsAbsent(string type, string changed, Func<PhpArray> probe, WpPostSlugBatch joined = null)
 	{
 		if (string.IsNullOrEmpty(changed) || hints.Length is < 2 or > MaxTypes || Array.IndexOf(hints, type) < 0)
 			return false;
@@ -107,7 +110,7 @@ internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> 
 			_absent.Clear();
 			_lastChanged = changed;
 			var row = probe();
-			if (row == null || row.Count != hints.Length) return false;
+			if (row == null || row.Count != hints.Length + (joined?.Count ?? 0)) return false;
 			for (var i = 0; i < hints.Length; i++)
 			{
 				var flag = row[i].ToString(context);
@@ -118,11 +121,13 @@ internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> 
 				}
 				if (flag == "0") _absent.Add(hints[i]);
 			}
+			if (joined != null && !joined.Seed(row, hints.Length, changed))
+				_absent.Clear();
 		}
 		return _absent.Contains(type);
 	}
 
-	private PhpArray Probe(wpdb db)
+	private PhpArray Probe(wpdb db, WpPostSlugBatch joined)
 	{
 		var sql = new StringBuilder("SELECT ");
 		var args = new PhpArray();
@@ -133,6 +138,7 @@ internal sealed partial class WpEmptyPostTypes(Context context, HashSet<string> 
 			args.Add(db.posts);
 			args.Add(hints[i]);
 		}
+		joined?.AppendColumns(sql, args, db.posts);
 		var prepared = db.prepare(sql.ToString(), args);
 		return prepared.IsFalse ? null : db.get_row(prepared, "ARRAY_N", 0).AsArray();
 	}

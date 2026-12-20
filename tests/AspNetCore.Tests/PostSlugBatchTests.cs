@@ -76,6 +76,93 @@ public class PostSlugBatchTests
 		Assert.True(batch.Resolve(first, "v1", _ => null).IsNull);
 	}
 
+	[Fact]
+	public void CombinedProbeRespectsEachOrderingAndInvalidatesHitsAndMissesTogether()
+	{
+		using var context = Context.CreateEmpty();
+		var first = new Lookup("page", "one", "site_posts.ID ASC");
+		var second = new Lookup("post", "two", "site_posts.post_date DESC, site_posts.ID ASC");
+		var batch = new WpPostSlugBatch(context, [], [first, second]);
+		var types = new WpEmptyPostTypes(context, [], ["article", "page"], batch);
+		Assert.True(batch.CanJoin("site_posts"));
+		Assert.False(batch.CanJoin("other_posts"));
+		Assert.True(types.IsAbsent("article", "v1", () => new PhpArray { 0, 1, "41", PhpValue.Null }, batch));
+		Assert.False(batch.CanJoin("site_posts"));
+		PhpValue Read(Lookup key, string salt) => batch.Resolve(key, salt, _ => throw new InvalidOperationException());
+		Assert.Equal(41, Read(first, "v1").AsArray()[0].ToLong());
+		Assert.Empty(Read(second, "v1").AsArray().Values);
+		Assert.True(Read(first with { Order = second.Order }, "v1").IsNull);
+		Assert.True(Read(first, "v2").IsNull);
+		Assert.True(Read(second, "v2").IsNull);
+		Assert.False(types.IsAbsent("article", "v2", () => new PhpArray { 1, 1 }));
+	}
+
+	[Theory]
+	[InlineData("site_posts.ID ASC, other_posts.ID ASC")]
+	[InlineData("site_posts.ID DESC LIMIT 10")]
+	[InlineData("site_posts.ID ASC, RAND()")]
+	public void RejectsUnrecognizedOrderingBeforeJoining(string order)
+	{
+		using var context = Context.CreateEmpty();
+		var batch = new WpPostSlugBatch(context, [], [new Lookup("page", "one", order)]);
+		Assert.False(batch.CanJoin("site_posts"));
+	}
+
+	[Fact]
+	public void MalformedCombinedRowsCannotSupplyPartialResults()
+	{
+		using var context = Context.CreateEmpty();
+		var first = new Lookup("page", "one", "site_posts.ID ASC");
+		var second = first with { Type = "post" };
+		foreach (var row in new PhpArray[] { null, new() { 0, 1, 41 }, new() { 0, 1, 41, "bad" },
+			         new() { 0, "bad", 41, 42 }, new() { 0, 1, 41, 42, 43 } })
+		{
+			var batch = new WpPostSlugBatch(context, [], [first, second]);
+			var types = new WpEmptyPostTypes(context, [], ["article", "page"], batch);
+			Assert.False(types.IsAbsent("article", "v1", () => row, batch));
+			Assert.True(batch.Resolve(first, "v1", _ => throw new InvalidOperationException()).IsNull);
+		}
+	}
+
+	[Fact]
+	public void CompiledWordPressRechecksEligibilityAndSaltBeforeUsingASingleSeededSlug()
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		var app = SharedObjectCacheTests.CreateBridge(context);
+		foreach (var script in new[] { "user", "pluggable" })
+			context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
+		var user = (WP_User)RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
+		user.ID = 0;
+		context.Globals["current_user"] = PhpValue.FromClass(user);
+		var db = (wpdb)RuntimeHelpers.GetUninitializedObject(typeof(wpdb));
+		db.posts = "site_posts";
+		context.Globals["wpdb"] = PhpValue.FromClass(db);
+		var query = new WP_Query(context);
+		query.request = Query;
+		query.set("no_found_rows", true);
+		query.set("cache_results", true);
+		Assert.True(WpPostSlugBatch.TryParse(Query, "site_posts", out var lookup));
+		var batch = new WpPostSlugBatch(context, [], [lookup]);
+		var types = new WpEmptyPostTypes(context, [], ["article", "page"], batch);
+		context.Call("wp_cache_set", "last_changed", "v1", "posts");
+		Assert.True(types.IsAbsent("article", "v1", () => new PhpArray { 0, 1, 41 }, batch));
+		batch.Register(app);
+		PhpValue Read(PhpValue prior = default) =>
+			context.Call("apply_filters", "posts_pre_query", prior, PhpValue.FromClass(query));
+
+		Assert.Equal(7, Read(new PhpArray { 7 }).AsArray()[0].ToLong());
+		Assert.Equal(41, Read().AsArray()[0].ToLong());
+		user.ID = 1;
+		Assert.True(Read().IsNull);
+		user.ID = 0;
+		context.Call("wp_using_ext_object_cache", true);
+		Assert.True(Read().IsNull);
+		context.Call("wp_using_ext_object_cache", false);
+		Assert.Equal(41, Read().AsArray()[0].ToLong());
+		context.Call("wp_cache_set", "last_changed", "v2", "posts");
+		Assert.True(Read().IsNull);
+	}
+
 	[Theory]
 	[InlineData("all")]
 	[InlineData("posts_request_ids")]
