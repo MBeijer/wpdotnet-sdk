@@ -37,6 +37,47 @@ public class PostSlugBatchTests
 	public void LeavesModifiedQueriesToWordPress(string original, string replacement) =>
 		Assert.False(WpPostSlugBatch.TryParse(Query.Replace(original, replacement), "site_posts", out _));
 
+	private const string ChildQuery = """
+		SELECT site_posts.* FROM site_posts WHERE 1=1 AND site_posts.post_parent = 123
+		AND site_posts.post_type = 'page' AND ((site_posts.post_status = 'publish'))
+		ORDER BY site_posts.post_title ASC LIMIT 0, 1
+		""";
+
+	[Theory]
+	[InlineData("123", "0")]
+	[InlineData("123", "9223372036854775808")]
+	[InlineData("publish", "private")]
+	[InlineData("site_posts.*", "site_posts.ID")]
+	[InlineData("site_posts.post_title ASC", "RAND()")]
+	[InlineData("LIMIT 0, 1", "LIMIT 0, 2")]
+	[InlineData("ORDER BY", "AND site_posts.menu_order = 0 ORDER BY")]
+	public void RejectsUnsupportedChildLookups(string original, string replacement) =>
+		Assert.False(WpPostSlugBatch.TryParse(ChildQuery.Replace(original, replacement), "site_posts", out _));
+
+	[Fact]
+	public void ChildProbeDelegatesMultipleMatchesAndKeepsIndependentSlugResults()
+	{
+		using var context = Context.CreateEmpty();
+		Assert.True(WpPostSlugBatch.TryParse(ChildQuery, "site_posts", out var child));
+		Assert.False(WpPostSlugBatch.TryParse(ChildQuery, "other_posts", out _));
+		Assert.Equal(new Lookup("page", null, "site_posts.post_title ASC", 123), child);
+		var slug = new Lookup("page", "one", "site_posts.ID ASC");
+		var empty = child with { Parent = 124 };
+		var many = child with { Parent = 125 };
+		var requested = new System.Collections.Generic.HashSet<Lookup> { child, many };
+		var batch = new WpPostSlugBatch(context, requested, [slug, child, empty, many]);
+		Assert.False(batch.Seed(new PhpArray { -1, 41, PhpValue.Null, "-1" }, 0, "v1"));
+		Assert.True(batch.Seed(new PhpArray { 17, "41", PhpValue.Null, "-1" }, 0, "v1"));
+		PhpValue Read(Lookup key) => batch.Resolve(key, "v1", _ => throw new InvalidOperationException());
+		Assert.True(Read(many).IsNull);
+		Assert.DoesNotContain(many, requested);
+		Assert.Contains(child, requested);
+		Assert.Equal(41, Read(child).AsArray()[0].ToLong());
+		Assert.Empty(Read(empty).AsArray().Values);
+		Assert.Equal(17, Read(slug).AsArray()[0].ToLong());
+		Assert.Equal(52, batch.Resolve(empty, "v2", _ => new PhpArray { 41, 52, -1 }).AsArray()[0].ToLong());
+	}
+
 	[Fact]
 	public void MatchesTypeAndOrderingAndInvalidatesBothHitsAndMisses()
 	{
@@ -124,8 +165,10 @@ public class PostSlugBatchTests
 		}
 	}
 
-	[Fact]
-	public void CompiledWordPressRechecksEligibilityAndSaltBeforeUsingASingleSeededSlug()
+	[Theory]
+	[InlineData(Query)]
+	[InlineData(ChildQuery)]
+	public void CompiledWordPressRechecksEligibilityAndSaltBeforeUsingASingleSeededLookup(string sql)
 	{
 		using var context = Context.CreateConsole(string.Empty);
 		var app = SharedObjectCacheTests.CreateBridge(context);
@@ -138,10 +181,10 @@ public class PostSlugBatchTests
 		db.posts = "site_posts";
 		context.Globals["wpdb"] = PhpValue.FromClass(db);
 		var query = new WP_Query(context);
-		query.request = Query;
+		query.request = sql;
 		query.set("no_found_rows", true);
 		query.set("cache_results", true);
-		Assert.True(WpPostSlugBatch.TryParse(Query, "site_posts", out var lookup));
+		Assert.True(WpPostSlugBatch.TryParse(sql, "site_posts", out var lookup));
 		var batch = new WpPostSlugBatch(context, [], [lookup]);
 		var types = new WpEmptyPostTypes(context, [], ["article", "page"], batch);
 		context.Call("wp_cache_set", "last_changed", "v1", "posts");

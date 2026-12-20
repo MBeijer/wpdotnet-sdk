@@ -68,6 +68,10 @@ public class TermLookupBatchTests
 			Assert.False(WpTermLookupBatch.Eligible(args, list: true));
 			args[flag] = 0;
 		}
+		args["hierarchical"] = args["hide_empty"] = true;
+		Assert.True(WpTermLookupBatch.Eligible(args, list: true));
+		args["number"] = 1;
+		Assert.False(WpTermLookupBatch.Eligible(args, list: true));
 	}
 
 	[Theory]
@@ -85,14 +89,8 @@ public class TermLookupBatchTests
 		Assert.Equal(-1, result.Id);
 	}
 
-	[Theory]
-	[InlineData("2:41,9,", true)]
-	[InlineData("-", false)]
-	[InlineData("2:41,9", false)]
-	public void JoinedListsPreserveOrderAndUseLiveTermFilters(string column, bool complete)
+	private static (WP_User User, wpdb Db, WP_Term_Query Query) SetUpList(Context context)
 	{
-		using var context = Context.CreateConsole(string.Empty);
-		var app = SharedObjectCacheTests.CreateBridge(context);
 		foreach (var script in new[] { "class-wp-term", "user", "pluggable", "class-wp-metadata-lazyloader" })
 			context.Include("", $"wp-includes/{script}.php", once: true, throwOnError: true);
 		var user = (WP_User)RuntimeHelpers.GetUninitializedObject(typeof(WP_User));
@@ -105,6 +103,68 @@ public class TermLookupBatchTests
 		var query = (WP_Term_Query)RuntimeHelpers.GetUninitializedObject(typeof(WP_Term_Query));
 		query.query_vars = new PhpArray { ["fields"] = "all", ["cache_results"] = true, ["update_term_meta_cache"] = true };
 		query.request = ListQuery;
+		return (user, db, query);
+	}
+
+	[Fact]
+	public void HiddenBranchesUseFilteredDescendantCountsAndPreserveMetadataKeys()
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		var app = SharedObjectCacheTests.CreateBridge(context);
+		var (_, db, query) = SetUpList(context);
+		var args = query.query_vars.AsArray();
+		args["hierarchical"] = args["hide_empty"] = true;
+		context.Globals["wp_taxonomies"] = new PhpArray
+		{
+			["topic"] = PhpValue.FromClass(new PhpArray { ["hierarchical"] = true }.ToObject())
+		};
+		var children = new PhpArray { [41] = new PhpArray { 12 }, [12] = new PhpArray { 10 } };
+		context.Call("wp_cache_set", "alloptions", new PhpArray { ["topic_children"] = children }, "options");
+		foreach (var id in new[] { 41, 9, 12, 10 })
+		{
+			var item = new PhpArray { ["term_id"] = id, ["taxonomy"] = "topic", ["filter"] = "raw", ["count"] = 0 }.ToObject();
+			context.Call("wp_cache_set", id, PhpValue.FromClass(item), "terms");
+		}
+		Assert.True(Parse(ListQuery, out var lookup));
+		var batch = new WpTermLookupBatch(context, [], [lookup]);
+		batch.Register(app);
+		var salt = batch.PrepareJoin(db);
+		var posts = new WpEmptyPostTypes(context, [], ["article", "page"], terms: batch);
+		Assert.True(posts.IsAbsent("article", "p1", () => new PhpArray { 0, 1, "4:41,9,12,10," }, termSalt: salt));
+		var populated = true;
+		app.AddFilter("get_term", new Func<WP_Term, WP_Term>(term =>
+		{
+			if (term.term_id.ToLong() == 10) term.count = populated ? 1 : 0;
+			return term;
+		}));
+		PhpArray queued = null;
+		app.AddFilter("metadata_lazyloader_queued_objects", new Action<PhpArray, string>((ids, type) =>
+		{
+			if (type == "term") queued = ids;
+		}), 10, 2);
+		PhpArray Read() => context.Call("apply_filters", "terms_pre_query", PhpValue.Null, PhpValue.FromClass(query)).AsArray();
+		var list = Read();
+		Assert.Equal(3, list.Count);
+		Assert.False(list.ContainsKey(1));
+		Assert.False(queued.ContainsKey(1));
+		foreach (var (key, id) in new[] { (0, 41), (2, 12), (3, 10) })
+		{
+			Assert.Equal(id, Assert.IsType<WP_Term>(list[key].AsObject()).term_id.ToLong());
+			Assert.Equal(id, queued[key].ToLong());
+		}
+		populated = false;
+		Assert.Empty(Read().Values);
+	}
+
+	[Theory]
+	[InlineData("2:41,9,", true)]
+	[InlineData("-", false)]
+	[InlineData("2:41,9", false)]
+	public void JoinedListsPreserveOrderAndUseLiveTermFilters(string column, bool complete)
+	{
+		using var context = Context.CreateConsole(string.Empty);
+		var app = SharedObjectCacheTests.CreateBridge(context);
+		var (user, db, query) = SetUpList(context);
 		foreach (var id in new[] { 9, 41 })
 		{
 			var item = new PhpArray { ["term_id"] = id, ["taxonomy"] = "topic", ["filter"] = "raw" }.ToObject();

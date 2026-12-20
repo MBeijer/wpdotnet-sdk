@@ -82,7 +82,7 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 		    _taxonomyTable != db.term_taxonomy.ToString(context))) return terms;
 		var changed = context.Call("wp_cache_get_last_changed", "terms").ToString(context);
 		var (id, list) = Resolve(lookup, changed, () => Load(db));
-		if (list != null) return ReadTerms(list, args["update_term_meta_cache"].ToBoolean());
+		if (list != null) return ReadTerms(list, args["update_term_meta_cache"].ToBoolean(), args["hide_empty"].ToBoolean());
 		if (id < 0)
 		{
 			// A tied or oversized list still needs its own query. Do not keep
@@ -98,7 +98,7 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 		return term.AsObject() is WP_Term ? new PhpArray { term } : new PhpArray();
 	}
 
-	private PhpArray ReadTerms(long[] ids, bool metadata)
+	private PhpArray ReadTerms(long[] ids, bool metadata, bool hideEmpty)
 	{
 		var result = new PhpArray(ids.Length);
 		if (ids.Length == 0) return result;
@@ -109,18 +109,38 @@ internal sealed partial class WpTermLookupBatch(Context context, HashSet<WpTermL
 			var value = context.Call("get_term", ids[i]);
 			if (value.AsObject() is not WP_Term term) continue;
 			result[i] = value;
-			if (metadata) filteredIds[i] = term.term_id;
+			if (metadata && !hideEmpty) filteredIds[i] = term.term_id;
+		}
+		if (hideEmpty)
+		{
+			// Core filters the whole list before inspecting descendants. Removing
+			// an empty branch leaves the original keys intact, including for metadata.
+			for (var i = 0; i < ids.Length; i++)
+			{
+				if (result[i].AsObject() is not WP_Term term) continue;
+				if (!term.count.ToBoolean() && !HasPopulatedDescendant(term)) result.RemoveKey(new IntStringKey(i));
+				else if (metadata) filteredIds[i] = term.term_id;
+			}
 		}
 		if (metadata) context.Call("wp_lazyload_term_meta", filteredIds);
 		return result;
+	}
+
+	private bool HasPopulatedDescendant(WP_Term term)
+	{
+		if (context.Call("get_term_children", term.term_id, term.taxonomy).AsArray() is not { } children) return false;
+		foreach (var child in children)
+			if (context.Call("get_term", child.Value, term.taxonomy).AsObject() is WP_Term descendant && descendant.count.ToBoolean())
+				return true;
+		return false;
 	}
 
 	internal static bool Eligible(PhpArray args, bool list = false) =>
 		(list ? !args["number"].ToBoolean() && !args["offset"].ToBoolean() :
 			args["get"].ToString() == "all" && !args["update_term_meta_cache"].ToBoolean()) &&
 		args["fields"].ToString() == "all" && args["cache_results"].ToBoolean() &&
-		!args["hierarchical"].ToBoolean() && !args["pad_counts"].ToBoolean() &&
-		!args["child_of"].ToBoolean() && !args["childless"].ToBoolean() && !args["hide_empty"].ToBoolean();
+		!args["pad_counts"].ToBoolean() && !args["child_of"].ToBoolean() && !args["childless"].ToBoolean() &&
+		(args["hierarchical"].ToBoolean() ? list && args["hide_empty"].ToBoolean() : !args["hide_empty"].ToBoolean());
 
 	// Without a list, -1 delegates to core, 0 is a verified miss and positive values are term IDs.
 	internal Result Resolve(Lookup lookup, string changed, Func<PhpArray> load)

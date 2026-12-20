@@ -11,7 +11,7 @@ namespace PeachPied.WordPress.AspNetCore.Internal;
 /// <summary>Combine independent public single-post lookups, preserving each lookup's ordering.</summary>
 internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlugBatch.Lookup> requested, WpPostSlugBatch.Lookup[] hints)
 {
-	internal readonly record struct Lookup(string Type, string Slug, string Order);
+	internal readonly record struct Lookup(string Type, string Slug, string Order, long? Parent = null);
 	private const int MaxLookups = 32;
 	private readonly Dictionary<Lookup, long> _ids = new();
 	private string _lastChanged;
@@ -28,6 +28,13 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 		@"\s+ORDER BY (?<order>" + Ordering + ")" +
 		@"\s+LIMIT 0, 1\s*\z")]
 	private static partial Regex SinglePost();
+
+	[GeneratedRegex(@"\ASELECT\s+(?<table>[A-Za-z0-9_]+)\.\*\s+FROM\s+\k<table>\s+WHERE\s+1=1" +
+		@"\s+AND \k<table>\.post_parent = (?<parent>[1-9][0-9]{0,18})" +
+		@"\s+AND \k<table>\.post_type = '(?<type>[a-z0-9_-]{1,20})'" +
+		@"\s+AND \(\(\k<table>\.post_status = 'publish'\)\)" +
+		@"\s+ORDER BY (?<order>" + Ordering + @")\s+LIMIT 0, 1\s*\z")]
+	private static partial Regex FirstChild();
 
 	[GeneratedRegex(@"\A(?=(?<table>[A-Za-z0-9_]+)\.)" + Ordering + @"\z")]
 	private static partial Regex KnownOrder();
@@ -46,7 +53,17 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 	internal static bool TryParse(string sql, string table, out Lookup lookup)
 	{
 		lookup = default;
-		if (sql is not { Length: > 0 and <= 1024 } || !sql.Contains(".post_name =", StringComparison.Ordinal)) return false;
+		if (sql is not { Length: > 0 and <= 1024 }) return false;
+		if (sql.Contains(".post_parent =", StringComparison.Ordinal))
+		{
+			var child = FirstChild().Match(sql);
+			if (!child.Success || child.Groups["table"].Value != table ||
+			    !long.TryParse(child.Groups["parent"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parent))
+				return false;
+			lookup = new(child.Groups["type"].Value, null, child.Groups["order"].Value, parent);
+			return true;
+		}
+		if (!sql.Contains(".post_name =", StringComparison.Ordinal)) return false;
 		var match = SinglePost().Match(sql);
 		if (!match.Success || match.Groups["table"].Value != table ||
 		    match.Groups["type"].Captures.Count != 1 || match.Groups["slug"].Captures.Count != 1) return false;
@@ -97,6 +114,11 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 			id = _ids[lookup];
 		}
 
+		if (id < 0)
+		{
+			requested.Remove(lookup);
+			return PhpValue.Null;
+		}
 		return id == 0 ? new PhpArray() : new PhpArray { (PhpValue)id };
 	}
 
@@ -117,6 +139,7 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 			if (!row.ContainsKey(offset + i)) return false;
 			var value = row[offset + i];
 			if (value.IsNull) ids[i] = 0;
+			else if (batch[i].Parent.HasValue && value.ToString(context) == "-1") ids[i] = -1;
 			else if (!long.TryParse(value.ToString(context), NumberStyles.None, CultureInfo.InvariantCulture, out ids[i]) ||
 			         ids[i] <= 0) return false;
 		}
@@ -135,6 +158,18 @@ internal sealed partial class WpPostSlugBatch(Context context, HashSet<WpPostSlu
 		for (var i = 0; i < batch.Length; i++)
 		{
 			if (args.Count != 0) sql.Append(", ");
+			if (batch[i].Parent is long parent)
+			{
+				// Stop after two matches. Only an empty or single-child result
+				// is independent of sorting, collation and ties in the title.
+				sql.Append("(SELECT CASE WHEN COUNT(*) > 1 THEN -1 ELSE MAX(ID) END FROM ")
+					.Append("(SELECT ID FROM %i WHERE post_parent = %d AND post_type = %s ")
+					.Append("AND post_status = 'publish' LIMIT 2) AS children) AS child").Append(i);
+				args.Add(table);
+				args.Add(parent);
+				args.Add(batch[i].Type);
+				continue;
+			}
 			sql.Append("(SELECT ID FROM %i WHERE post_type = %s AND post_status = 'publish' AND post_name = %s ORDER BY ")
 				.Append(batch[i].Order).Append(" LIMIT 1) AS slug").Append(i);
 			args.Add(table);
