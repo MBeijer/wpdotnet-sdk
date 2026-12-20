@@ -17,6 +17,7 @@ internal sealed class WpPostPriming : IWpPlugin
 	private readonly WpLookupHistory<long> _posts = new();
 	private readonly WpLookupHistory<long> _metadata = new();
 	private readonly WpLookupHistory<long> _terms = new();
+	private readonly WpLookupHistory<WpTermLookupBatch.Lookup> _termLookups = new();
 	private readonly WpLookupHistory<long> _termMeta = new();
 	private readonly WpLookupHistory<long> _commentMeta = new();
 
@@ -45,6 +46,8 @@ internal sealed class WpPostPriming : IWpPlugin
 
 			var slugs = new HashSet<WpPostSlugBatch.Lookup>();
 			var commonSlugs = _slugs.Observe(context, http, slugs);
+			var termLookups = new HashSet<WpTermLookupBatch.Lookup>();
+			var commonLookups = _termLookups.Observe(context, http, termLookups);
 			var termMeta = new MetadataBatches();
 			var commentMeta = new MetadataBatches();
 			var commonTermMeta = _termMeta.Observe(context, http, termMeta.LaterIds);
@@ -93,6 +96,8 @@ internal sealed class WpPostPriming : IWpPlugin
 				};
 				if (commonSlugs != null)
 					new WpPostSlugBatch(context, slugs, commonSlugs).Register(app);
+				if (commonLookups != null)
+					new WpTermLookupBatch(context, termLookups, commonLookups).Register(app);
 			}), int.MaxValue, 0);
 		}
 		else if (commonMetadata != null)
