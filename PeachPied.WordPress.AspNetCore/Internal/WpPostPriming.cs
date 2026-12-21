@@ -18,6 +18,7 @@ internal sealed class WpPostPriming : IWpPlugin
 	private readonly WpLookupHistory<long> _metadata = new();
 	private readonly WpLookupHistory<long> _termMetadataReads = new();
 	private readonly WpLookupHistory<long> _userMetadataReads = new();
+	private readonly WpLookupHistory<long> _users = new();
 	private readonly WpLookupHistory<long> _terms = new();
 	private readonly WpLookupHistory<WpTermLookupBatch.Lookup> _termLookups = new();
 	private readonly WpLookupHistory<long> _termMeta = new();
@@ -44,6 +45,8 @@ internal sealed class WpPostPriming : IWpPlugin
 
 			var termReads = new HashSet<long>();
 			var commonTermReads = _termMetadataReads.Observe(context, http, termReads);
+			var users = new HashSet<long>();
+			var commonUsers = _users.Observe(context, http, users);
 			var userReads = new HashSet<long>();
 			var commonUserReads = _userMetadataReads.Observe(context, http, userReads);
 			var slugs = new HashSet<WpPostSlugBatch.Lookup>();
@@ -77,7 +80,7 @@ internal sealed class WpPostPriming : IWpPlugin
 
 				postBatch?.Prime();
 				if (commonMetadata is { Length: > 1 } &&
-				    !WpMetadataBatch.TryPrime(context, commonMetadata, commonTermReads, commonUserReads))
+				    !WpMetadataBatch.TryPrime(context, commonMetadata, commonTermReads, commonUserReads, commonUsers))
 					context.GetDeclaredFunction("update_postmeta_cache")?.Invoke(context, null, Ids(commonMetadata));
 				if (commonTerms is { Length: > 1 })
 					context.GetDeclaredFunction("_prime_term_caches")?.Invoke(context, null, Ids(commonTerms), false);
@@ -104,6 +107,7 @@ internal sealed class WpPostPriming : IWpPlugin
 						"post_meta" => metadata,
 						"term_meta" => termReads,
 						"user_meta" => userReads,
+						"users" => users,
 						"terms" => terms,
 						_ => null
 					};
